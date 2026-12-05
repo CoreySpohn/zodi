@@ -23,7 +23,7 @@ bolometric luminosity only sets where the EEID lies. (For a radial
 profile ``tau ~ r**-gamma`` the exponent becomes ``2 + gamma``; this
 module adopts the flat profile.) Rescaling from 1 AU while also keeping
 the ``1/L`` of Eq. C4, as in the EXOSIMS Fundamental Concepts
-documentation, counts the luminosity twice.
+documentation, counts the luminosity twice; EXOSIMS v3.6.6 fixed it.
 
 The band correction ``f_lambda`` rests on one physical assumption: the
 dust is a GREY SCATTERER, so the scattered component of the exozodi
@@ -186,9 +186,10 @@ def exozodi_flux_ratio_band(
     stellar spectrum exactly (no thermal term). There is no explicit
     luminosity or radius scaling, matching
     ``pyEDITH.astrophysical_scene.calc_exozodi_flux``: the V-band factor
-    equals :func:`exozodi_flux_ratio_v` at ``r = 1`` AU. The Stark et al.
-    (2014) Eq. C4 value at the EEID is this divided by the bolometric
-    luminosity in solar units.
+    equals :func:`exozodi_flux_ratio_v` at ``r = 1`` AU. pyEDITH applies
+    the ``r**-2`` falloff afterwards, in ``calculate_CRbez``. The Stark
+    et al. (2014) Eq. C4 value at the EEID is this divided by the
+    bolometric luminosity in solar units.
 
     Args:
         nzodi: Exozodi level in zodis.
@@ -251,7 +252,7 @@ def latitudinal_factor(theta_deg, model="leinert", interp_lon_deg=135.0):
       minimum), normalized to its in-plane value. EXOSIMS interpolates
       this profile with a cubic spline; this implementation is piecewise
       linear, which agrees at every tabulated latitude and differs by
-      under one percent between nodes.
+      up to 2.3 percent between nodes.
     - ``"lindler2006"``: the TPF planner polynomial (Savransky et al.
       2010, eq. 16), renormalized to 1 at theta = 0:
       ``(2.44 - 0.0403 theta + 0.000269 theta**2) / 2.44``.
@@ -417,8 +418,10 @@ def jez0(
     * bandwidth / L`` in ph s-1 m-2 arcsec-2 when ``F0V`` is in
     ph s-1 m-2 nm-1 and the bandwidth in nm. This is Stark et al. (2014)
     Eq. C4 in the observing band, i.e. the value at the EEID
-    (``sqrt(L)`` AU), not at 1 AU. It matches EXOSIMS ``calc_JEZ0``
-    numerically. Scale to an epoch with :func:`scale_jez`.
+    (``sqrt(L)`` AU), not at 1 AU. EXOSIMS ``calc_JEZ0`` (v3.6.6 and
+    later) is the 1 AU value, without the ``1/L``: this function with
+    ``l_star_lsun=1`` equals it, and with the star's luminosity equals it
+    divided by ``L``. Scale to an epoch with :func:`scale_jez`.
 
     Args:
         f0v_ph_s_m2: V-band zero-magnitude flux density in
@@ -465,9 +468,10 @@ def scale_jez(jez0_value, nzodi, r_au, fbeta, l_star_lsun):
     the result depends on the star only through its V-band luminosity and
     color.
 
-    EXOSIMS ``SimulatedUniverse.scale_JEZ`` applies ``n_EZ / r**2`` to the
-    same ``JEZ0`` without the factor ``L``, which counts the luminosity
-    twice; its values equal this function's divided by ``L``.
+    EXOSIMS ``SimulatedUniverse.scale_JEZ`` (v3.6.6 and later) applies
+    ``n_EZ * f(theta) / r**2`` to its 1 AU ``JEZ0``. Because :func:`jez0`
+    carries a ``1/L`` that this function multiplies back, the two chains
+    agree to round-off.
 
     Args:
         jez0_value: Reference intensity at the EEID from :func:`jez0`.

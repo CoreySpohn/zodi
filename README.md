@@ -20,7 +20,7 @@ zodi is experimental: its API may change between major versions.
   interpolation, anchoring, and near-Sun conventions of the production
   codes stated explicitly (`zodi.specific_intensity`, `zodi.zodi_flux_ratio`).
 - The exozodi chain of Stark et al. (2014), anchored at the EEID and
-  numerically compatible with EXOSIMS `calc_JEZ0`, with the radial scaling
+  matching EXOSIMS `calc_JEZ0` (v3.6.6 and later) at unit luminosity, with the radial scaling
   measured from the EEID (`zodi.exozodi_flux_ratio_v`, `zodi.jez0`,
   `zodi.scale_jez`), the three published latitudinal models
   (`zodi.latitudinal_factor`), and the
@@ -53,7 +53,7 @@ Functions compute in the namespace of their array inputs (via
 `array-api-compat`), so numpy callers get numpy in and numpy out with no JAX
 anywhere in their dependency tree, while JAX callers get functions that jit,
 vmap, and differentiate natively. Hard dependencies are `numpy`,
-`array-api-compat` and the NumPy-only core of `hwoutils` (constants). Importing
+`array-api-compat` and the NumPy-only core of `hwoutils>=3` (constants). Importing
 `zodi` alone does not import JAX; install JAX yourself to pass it JAX arrays.
 The forward models support JAX's default float32 lane. Enable float64 for
 reference calculations and calibration results.
