@@ -43,7 +43,10 @@ __all__ = [
     "zodi_flux_ratio",
 ]
 
-# AYO / ETC calibration default: local zodi surface brightness at V, AB mag arcsec-2.
+# AYO / ETC calibration default: local zodi surface brightness, AB mag arcsec-2
+# (monochromatic, at 550 nm). It is the value at the (90 deg, 0 deg)
+# helio-ecliptic reference geometry, not an average over pointings; sky
+# away from that geometry and outside a keep-out is typically fainter.
 AYO_DEFAULT_ZODI_MAG_V = 22.0
 # V-band effective wavelength used as the AYO reference, nm.
 V_BAND_WAVELENGTH_NM = 550.0
@@ -176,9 +179,11 @@ def ayo_default_ab_mag(
 ):
     """AYO default zodi surface brightness at any wavelength, AB mag arcsec-2.
 
-    The AYO convention fixes the V-band surface brightness (22 mag
-    arcsec-2, AB) and carries it to other wavelengths with the Leinert
-    Table 19 color. The color is applied in F_nu (see
+    The AYO convention fixes the surface brightness at 550 nm (22 mag
+    arcsec-2, AB, monochromatic) and carries it to other wavelengths with
+    the Leinert Table 19 color. The 22 mag is the value at the
+    (90 deg, 0 deg) helio-ecliptic reference geometry, not a pointing
+    average. The color is applied in F_nu (see
     :func:`ab_color_correction`), so the result follows the same color as
     the position-dependent path in :func:`surface_brightness_ab_mag`.
 
