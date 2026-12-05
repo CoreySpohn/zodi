@@ -107,8 +107,13 @@ difference is under 1 percent.
 **Position interpolation.** This library is bilinear on the
 (longitude, latitude) grid. EXOSIMS triangulates the grid points
 (`scipy.interpolate.LinearNDInterpolator`); both are exact at every
-tabulated point and differ by up to 1.35 percent between points
-(measured over a 64-point off-node grid outside the exclusion zone).
+tabulated point and differ between points: 4.8 percent at the centre
+of the cell around (52.5, 37.5) deg, outside a 45 deg keep-out. An
+earlier figure of 1.35 percent came from a 64-point sample and is
+withdrawn. Position is the one thing the `interpolation` option does
+not reproduce; pyEDITH also uses its own latitude interpolation (a
+cubic in sin of the latitude), so a host adapter keeps the host's
+position lookup.
 
 **Near-Sun exclusion cells.** This library fills them with the
 nearest tabulated value along the same longitude row, so queries clamp
