@@ -20,16 +20,38 @@ def test_position_factor_tabulated_nodes():
     )
 
 
-def test_position_factor_symmetry_and_clamping():
+def test_position_factor_symmetry_and_latitude_clamping():
     np.testing.assert_allclose(
         zodi.position_factor(-60.0, 30.0), zodi.position_factor(60.0, 30.0)
     )
     np.testing.assert_allclose(
         zodi.position_factor(60.0, -30.0), zodi.position_factor(60.0, 30.0)
     )
-    np.testing.assert_allclose(
-        zodi.position_factor(200.0, 0.0), zodi.position_factor(180.0, 0.0)
-    )
+
+
+def test_position_factor_wraps_longitude():
+    """A longitude difference is an angle: -262 deg is the same as 98 deg.
+
+    The expected value is the linear blend of the raw Table 17 rows at 90
+    and 105 deg (98 deg is 8/15 of the way), so a clamp or a missing
+    wrap fails it: clamping -262 to 180 deg gives 0.8880. Tolerance basis:
+    exact-algebra (bilinear interpolation along longitude at beta = 0).
+    """
+    lon = list(tables.LON_GRID_DEG)
+    col = list(tables.BETA_GRID_DEG).index(0.0)
+    raw = tables.TABLE17_RAW
+    blend = (7.0 * raw[lon.index(90.0), col] + 8.0 * raw[lon.index(105.0), col]) / 15.0
+    expected = blend / tables.TABLE17_REFERENCE
+    for dlon in (98.0, -98.0, -262.0, 458.0, 818.0):
+        np.testing.assert_allclose(
+            zodi.position_factor(dlon, 0.0), expected, rtol=1e-12
+        )
+        np.testing.assert_allclose(
+            zodi.specific_intensity_at_location(dlon, 0.0),
+            blend * tables.TABLE17_UNIT_W_M2_SR_UM,
+            rtol=1e-12,
+        )
+    np.testing.assert_allclose(expected, 0.903218, atol=5e-7)
 
 
 def test_clamp_contract_matches_nearest_tabulated_cell():
@@ -48,10 +70,10 @@ def test_clamp_contract_matches_nearest_tabulated_cell():
         tables.TABLE17_RAW[lon.index(60.0), beta.index(90.0)] / ref,
         rtol=1e-14,
     )
-    # longitude difference beyond 180 deg clamps to the 180 deg row
+    # longitude difference beyond 180 deg wraps (195 deg is 165 deg)
     np.testing.assert_allclose(
-        zodi.position_factor(200.0, 30.0),
-        tables.TABLE17_RAW[lon.index(180.0), beta.index(30.0)] / ref,
+        zodi.position_factor(195.0, 30.0),
+        tables.TABLE17_RAW[lon.index(165.0), beta.index(30.0)] / ref,
         rtol=1e-14,
     )
     # near-Sun exclusion cell takes the first valid entry along its row

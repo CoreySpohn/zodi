@@ -59,13 +59,21 @@ def _table19_radiance(xp, wavelength_nm):
     return 10.0**log_radiance
 
 
+def _fold_longitude(xp, dlon_deg):
+    """Fold a longitude difference of any sign or turn count onto [0, 180] deg."""
+    dlon = xp.asarray(dlon_deg)
+    return xp.abs(xp.remainder(dlon + 180.0, 360.0) - 180.0)
+
+
 def position_factor(dlon_deg, beta_deg):
     """Table 17 brightness relative to the (90 deg, 0 deg) reference cell.
 
     Args:
         dlon_deg: Helio-ecliptic longitude difference (target longitude
-            minus solar longitude) in degrees. The table is symmetric, so
-            the absolute value is used; values are clamped to [0, 180].
+            minus solar longitude) in degrees. Any value is wrapped to
+            the equivalent angle in [-180, 180] and the table is
+            symmetric, so the absolute value of the wrapped angle is
+            used.
         beta_deg: Ecliptic latitude in degrees; symmetric, clamped to
             [0, 90].
 
@@ -73,7 +81,7 @@ def position_factor(dlon_deg, beta_deg):
         Dimensionless brightness factor, 1 at (90 deg, 0 deg).
     """
     xp, (dlon_deg, beta_deg) = _working_inputs(dlon_deg, beta_deg)
-    lon = xp.abs(xp.asarray(dlon_deg))
+    lon = _fold_longitude(xp, dlon_deg)
     lat = xp.abs(xp.asarray(beta_deg))
     value = interp2d_bilinear_clamped(
         tables.LON_GRID_DEG, tables.BETA_GRID_DEG, tables.TABLE17_FILLED, lon, lat
@@ -85,7 +93,8 @@ def specific_intensity_at_location(dlon_deg, beta_deg, photon_units=False):
     """Table 17 specific intensity at 500 nm for the given viewing geometry.
 
     Args:
-        dlon_deg: Helio-ecliptic longitude difference in degrees.
+        dlon_deg: Helio-ecliptic longitude difference in degrees; any
+            value is wrapped onto [0, 180] as in :func:`position_factor`.
         beta_deg: Ecliptic latitude in degrees.
         photon_units: If True, return ph s-1 m-2 sr-1 um-1 instead of
             W m-2 sr-1 um-1.
@@ -94,7 +103,7 @@ def specific_intensity_at_location(dlon_deg, beta_deg, photon_units=False):
         Specific intensity of the zodiacal light at 500 nm.
     """
     xp, (dlon_deg, beta_deg) = _working_inputs(dlon_deg, beta_deg)
-    lon = xp.abs(xp.asarray(dlon_deg))
+    lon = _fold_longitude(xp, dlon_deg)
     lat = xp.abs(xp.asarray(beta_deg))
     value = interp2d_bilinear_clamped(
         tables.LON_GRID_DEG, tables.BETA_GRID_DEG, tables.TABLE17_FILLED, lon, lat
