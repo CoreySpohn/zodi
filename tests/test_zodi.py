@@ -6,6 +6,18 @@ from hwoutils import constants as const
 
 from zodi import tables, units, zodi
 
+_SPLINE_ORDER = {"quadratic": 2, "cubic": 3}
+
+
+def _scipy_log_spline(kind):
+    """SciPy ``interp1d`` of Table 19 in log10-log10 space (the host call)."""
+    interpolate = pytest.importorskip("scipy.interpolate")
+    return interpolate.interp1d(
+        np.log10(tables.TABLE19_WAVELENGTH_UM),
+        np.log10(tables.TABLE19_RADIANCE_W_M2_SR_UM),
+        kind=kind,
+    )
+
 
 def test_position_factor_reference_is_one():
     np.testing.assert_allclose(zodi.position_factor(90.0, 0.0), 1.0, rtol=1e-14)
@@ -237,3 +249,173 @@ def test_ayo_default_ab_mag_backends(xp):
     assert out.shape == (2,)
     expected = zodi.ayo_default_ab_mag(np.array([500.0, 910.0]))
     np.testing.assert_array_max_ulp(np.asarray(out), expected.astype(out.dtype), 8)
+
+
+@pytest.mark.parametrize("kind", ["quadratic", "cubic"])
+def test_table19_spline_modes_match_scipy_interp1d(kind):
+    """Both spline readings reproduce SciPy's interpolant inside the table.
+
+    Truth source: ``scipy.interpolate.interp1d(kind=...)`` in log10-log10
+    space, as the EXOSIMS (quadratic) and pyEDITH (cubic) call it, evaluated
+    in the test on a dense grid over 0.2 to 140 um plus the exact table ends.
+    Tolerance basis: the shipped coefficients carry float64 rounding
+    (1e-16 relative per term, four terms, log radiance up to 8), times
+    ln(10) for the power; 1e-12 leaves two orders of margin over the
+    observed 1e-14.
+    """
+    f = _scipy_log_spline(kind)
+    wave_nm = np.concatenate(
+        [np.geomspace(200.0, 1.4e5, 4000), 1000.0 * tables.TABLE19_WAVELENGTH_UM]
+    )
+    log_um = np.log10(wave_nm / 1000.0)
+    log_um = np.clip(log_um, np.log10(0.2), np.log10(140.0))
+    expected_radiance = 10.0 ** f(log_um)
+    np.testing.assert_allclose(
+        zodi.specific_intensity(
+            90.0, 0.0, wave_nm, anchor="table19", interpolation=kind
+        ),
+        expected_radiance,
+        rtol=1e-12,
+        atol=0.0,
+    )
+    expected_color = expected_radiance / 10.0 ** f(np.log10(0.5))
+    np.testing.assert_allclose(
+        zodi.color_correction(wave_nm, interpolation=kind),
+        expected_color,
+        rtol=1e-12,
+        atol=0.0,
+    )
+
+
+@pytest.mark.parametrize("kind", ["linear", "quadratic", "cubic"])
+def test_table19_modes_are_exact_at_tabulated_wavelengths(kind):
+    """Every reading returns the tabulated ordinate at the 16 knots.
+
+    Truth source: the Table 19 array itself. Tolerance basis: the spline
+    interpolation conditions hold to the float64 rounding of the
+    coefficients (1e-12 relative, as above).
+    """
+    wave_nm = 1000.0 * tables.TABLE19_WAVELENGTH_UM
+    np.testing.assert_allclose(
+        zodi.specific_intensity(
+            90.0, 0.0, wave_nm, anchor="table19", interpolation=kind
+        ),
+        tables.TABLE19_RADIANCE_W_M2_SR_UM,
+        rtol=1e-12,
+        atol=0.0,
+    )
+
+
+@pytest.mark.parametrize(
+    "kind, expected",
+    [("linear", 0.928376), ("quadratic", 0.972775), ("cubic", 0.972320)],
+)
+def test_table19_color_at_550nm_pins_each_reading(kind, expected):
+    """The 550 over 500 nm color of the three readings.
+
+    Truth source: the values recorded when the host codes were compared
+    (log-linear 0.928376; EXOSIMS quadratic 0.972775; pyEDITH cubic
+    0.972320). Tolerance basis: the six printed digits (5e-7 absolute).
+    """
+    np.testing.assert_allclose(
+        zodi.color_correction(550.0, interpolation=kind), expected, atol=5e-7
+    )
+
+
+def test_table19_default_reading_is_linear_everywhere():
+    """Omitting ``interpolation`` equals ``"linear"`` in every entry point.
+
+    Truth source: the same call with the keyword spelled out, so any change
+    of default fails. Tolerance basis: bitwise (same code path).
+    """
+    lam = np.array([250.0, 550.0, 850.0, 1700.0])
+    args = (60.0, 20.0, lam)
+    for plain, spelled in [
+        (
+            zodi.color_correction(lam),
+            zodi.color_correction(lam, interpolation="linear"),
+        ),
+        (
+            zodi.ab_color_correction(lam),
+            zodi.ab_color_correction(lam, interpolation="linear"),
+        ),
+        (
+            zodi.ayo_default_ab_mag(lam),
+            zodi.ayo_default_ab_mag(lam, interpolation="linear"),
+        ),
+        (
+            zodi.specific_intensity(*args),
+            zodi.specific_intensity(*args, interpolation="linear"),
+        ),
+        (
+            zodi.surface_brightness_ab_mag(*args),
+            zodi.surface_brightness_ab_mag(*args, interpolation="linear"),
+        ),
+        (
+            zodi.zodi_flux_ratio(*args, 1e3),
+            zodi.zodi_flux_ratio(*args, 1e3, interpolation="linear"),
+        ),
+    ]:
+        np.testing.assert_array_equal(plain, spelled)
+
+
+@pytest.mark.parametrize("kind", ["quadratic", "cubic"])
+def test_table19_modes_compose_through_every_entry_point(kind):
+    """The option reaches position-dependent and magnitude entry points.
+
+    Truth source: closed forms from the public pieces. The Table 17 anchor
+    gives location intensity times the color of that reading; the AB color
+    is that color times (lambda / reference)**2; the flux ratio is the
+    photon intensity per square arcsecond and nm over the zero point.
+    Tolerance basis: 1e-13 relative (a handful of float64 operations).
+    """
+    lam, lon, lat, f0 = 723.25, 60.0, 20.0, 1.0e3
+    color = zodi.color_correction(lam, interpolation=kind)
+    intensity = zodi.specific_intensity_at_location(lon, lat) * color
+    np.testing.assert_allclose(
+        zodi.specific_intensity(lon, lat, lam, interpolation=kind),
+        intensity,
+        rtol=1e-13,
+    )
+    np.testing.assert_allclose(
+        zodi.ab_color_correction(lam, 550.0, interpolation=kind),
+        zodi.color_correction(lam, 550.0, interpolation=kind) * (lam / 550.0) ** 2,
+        rtol=1e-13,
+    )
+    photon = units.power_to_photon_intensity(intensity, lam)
+    np.testing.assert_allclose(
+        zodi.zodi_flux_ratio(lon, lat, lam, f0, interpolation=kind),
+        photon / const.rad2arcsec**2 / 1000.0 / f0,
+        rtol=1e-13,
+    )
+    np.testing.assert_allclose(
+        zodi.ayo_default_ab_mag(lam, interpolation=kind),
+        zodi.AYO_DEFAULT_ZODI_MAG_V
+        - 2.5 * np.log10(zodi.ab_color_correction(lam, 550.0, interpolation=kind)),
+        rtol=1e-13,
+    )
+
+
+@pytest.mark.parametrize("kind", ["linear", "quadratic", "cubic"])
+def test_table19_modes_clamp_outside_the_table(kind):
+    """Beyond 0.2 to 140 um every reading returns its edge value.
+
+    Truth source: the same reading evaluated at the table edge (the host
+    codes raise there; this library clamps). Tolerance basis: bitwise,
+    because the query is clipped to the edge before evaluation.
+    """
+    low, high = 200.0, 1.4e5
+    for edge, outside in [(low, (50.0, 1.0)), (high, (2.0e5, 1.0e7))]:
+        for lam in outside:
+            np.testing.assert_array_equal(
+                zodi.color_correction(lam, interpolation=kind),
+                zodi.color_correction(edge, interpolation=kind),
+            )
+
+
+def test_unknown_interpolation_raises():
+    """A misspelled reading is rejected rather than silently linear."""
+    with pytest.raises(ValueError, match="interpolation"):
+        zodi.color_correction(550.0, interpolation="spline")
+    with pytest.raises(ValueError, match="interpolation"):
+        zodi.specific_intensity(60.0, 20.0, 550.0, interpolation="Cubic")

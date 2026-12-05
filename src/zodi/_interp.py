@@ -14,7 +14,7 @@ import numpy as np
 
 from zodi._xp import _working_namespace, array_namespace
 
-__all__ = ["interp1d_clamped", "interp2d_bilinear_clamped"]
+__all__ = ["interp1d_clamped", "interp1d_poly_clamped", "interp2d_bilinear_clamped"]
 
 
 def _cell_index(xp, grid, x):
@@ -75,6 +75,32 @@ def interp1d_clamped(x_grid, values, x):
     vg = xp.asarray(values, dtype=dtype)
     i, t = _cell_fraction(xp, x_grid, x, dtype)
     return (1 - t) * vg[i] + t * vg[i + 1]
+
+
+def interp1d_poly_clamped(breaks, coeffs, x):
+    """Evaluate a piecewise polynomial in segment fractions, with edge clamping.
+
+    Segment ``i`` spans ``breaks[i]`` to ``breaks[i + 1]`` and equals
+    ``sum_j coeffs[j][i] * t**(order - j)`` with ``t`` the fractional
+    position in the segment, evaluated by Horner's rule. This reproduces
+    spline interpolants whose coefficients were computed offline.
+
+    Args:
+        breaks: Strictly increasing segment edges, shape (m + 1,).
+        coeffs: Coefficients, highest power first, shape (order + 1, m).
+        x: Query locations, any shape.
+
+    Returns:
+        Polynomial values with the shape of ``x``; queries beyond the
+        edges return the value at the nearest edge.
+    """
+    xp, dtype = _working_namespace(breaks, coeffs, x)
+    cg = xp.asarray(coeffs, dtype=dtype)
+    i, t = _cell_fraction(xp, breaks, x, dtype)
+    value = cg[0][i]
+    for row in range(1, cg.shape[0]):
+        value = value * t + cg[row][i]
+    return value
 
 
 def interp2d_bilinear_clamped(x_grid, y_grid, table, x, y):

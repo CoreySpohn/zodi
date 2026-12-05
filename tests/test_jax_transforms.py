@@ -109,3 +109,36 @@ def test_core_color_traces_reference_wavelength_with_scalar_target():
         atol=2.5 / np.log(10) * color_rtol,
         rtol=2 * epsilon,
     )
+
+
+@pytest.mark.parametrize("kind", ["quadratic", "cubic"])
+def test_table19_spline_modes_jit_and_grad_match_scipy(kind):
+    """Spline readings trace under jit and differentiate through the table.
+
+    Truth source: SciPy's ``make_interp_spline`` in log10-log10 space (the
+    ``interp1d`` interpolant) and its analytic derivative, with the color
+    derivative ``color * f'(x) / lambda`` for ``x = log10(lambda / um)``.
+    Tolerance basis: float32 evaluation of four Horner terms, the fraction
+    and the log; the measured error is about 5e-6, and 1e-4 relative
+    (roughly 800 float32 epsilons) leaves margin for the derivative, which
+    forms weights and widths a second time. Queries are interior so no
+    clamp sits on the differentiated path.
+    """
+    interpolate = pytest.importorskip("scipy.interpolate")
+    from zodi import tables
+
+    x = np.log10(tables.TABLE19_WAVELENGTH_UM)
+    y = np.log10(tables.TABLE19_RADIANCE_W_M2_SR_UM)
+    spline = interpolate.make_interp_spline(x, y, k={"quadratic": 2, "cubic": 3}[kind])
+    wave = np.geomspace(250.0, 1.2e5, 61)
+    log_um = np.log10(wave / 1000.0)
+    expected = 10.0 ** (spline(log_um) - spline(np.log10(0.5)))
+    expected_grad = expected * spline.derivative()(log_um) / wave
+
+    def color(lam):
+        return color_correction(lam, interpolation=kind)
+
+    lam = jnp.asarray(wave)
+    np.testing.assert_allclose(jax.jit(color)(lam), expected, rtol=1e-4, atol=0)
+    grad = jax.jit(jax.vmap(jax.grad(color)))(lam)
+    np.testing.assert_allclose(grad, expected_grad, rtol=1e-4, atol=0)

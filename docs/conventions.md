@@ -75,8 +75,20 @@ and differ between knots; measured against the EXOSIMS prototype over
 percent through 1.15-2.05 um, +10.5 percent at 2.5 um (past the last
 optical knot at 2.2 um, where the spline's curvature is largest).
 Neither choice is more faithful to the published data, which are
-discrete; consumers who consider the quadratic spline canonical
-should say so and a matching option will be added.
+discrete. pyEDITH uses a *cubic spline* in the same space (550 nm over
+500 nm: 0.9728 quadratic, 0.9723 cubic, 0.9284 linear). The
+`interpolation` argument of `zodi.color_correction`,
+`zodi.specific_intensity`, `zodi.zodi_flux_ratio` and the other
+wavelength-dependent functions selects the reading: `"linear"` (the
+default, unchanged), `"quadratic"` (the `scipy.interpolate.interp1d`
+quadratic spline with its default end conditions, as EXOSIMS builds it)
+or `"cubic"` (the same call with `kind="cubic"`, as pyEDITH builds it).
+The spline coefficients are precomputed and shipped as static data, so
+SciPy is not a runtime dependency, and the readings run unchanged under
+NumPy and under `jax.jit` and `jax.grad`. The option reproduces the
+spectral reading only: position interpolation, the inclination factor and
+the zero-point system stay with each host. Outside 0.2 to 140 um every
+reading clamps to the edge value, whereas the host codes raise.
 
 Table 19 is a sparse sampling of Leinert's Eq. 14 (the Table 16 map
 times the solar spectrum times a reddening factor), so interpolating
@@ -305,7 +317,8 @@ implements the corrected form and says so.
    now use the same luminosity-free radial chain.
 2. **Table 19 interpolation order** (section 2.3): quadratic spline
    (EXOSIMS) versus log-log linear (this library, skyscapes) is a 4.6
-   percent difference at 550 nm.
+   percent difference at 550 nm; `interpolation="quadratic"` and
+   `"cubic"` reproduce the two spline readings.
 3. **Near-Sun fill policy** (section 2.3): clamp versus $10^6$
    penalty.
 4. **Anchoring** (section 2.3): Table 17 versus Table 19 absolute
