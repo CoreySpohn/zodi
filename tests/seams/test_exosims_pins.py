@@ -1,8 +1,9 @@
 """Seam pins between zodi and EXOSIMS, run against the installed EXOSIMS.
 
 Dropped from collection by ``conftest.py`` when EXOSIMS is not installed.
-The zodi side of every pin is also held as a literal in
-``test_host_pin_values.py``, which runs without the host.
+The zodi side of every pin is also asserted against an independent
+reference in ``test_host_pin_values.py``, which runs without the host; both
+files draw their argument tuples from ``test_pin_cases.py``.
 
 Two kinds of pin. An equality pin holds to ``rtol=1e-12`` in float64; it
 shows that both codes compute the same leaf. A difference pin holds the
@@ -18,8 +19,6 @@ position only; the two small stand-ins below supply those, so the geometry,
 the Table 17 lookup, the color and the photon conversion are EXOSIMS code.
 """
 
-import logging
-
 import astropy.units as u
 import ineedvalidation as vv
 import numpy as np
@@ -27,10 +26,18 @@ import pytest
 from astropy.time import Time
 from EXOSIMS.Prototypes.SimulatedUniverse import SimulatedUniverse
 from EXOSIMS.ZodiacalLight.Stark import Stark
+from test_pin_cases import (
+    CELL_100_52,
+    CELL_CENTER,
+    F0_PHOTONS_CM2,
+    FZ_F0_M2,
+    FZ_ROWS,
+    bilinear,
+    color,
+    triangulated,
+)
 
 import zodi
-
-logging.disable(logging.CRITICAL)
 
 _FLOAT64 = pytest.mark.float64_only(reason="rtol 1e-12 against a float64 host")
 _FLUX = u.ph / u.s / u.m**2 / u.arcsec**2
@@ -39,8 +46,9 @@ _RTOL = 1e-12
 _RATIO_ATOL = 5e-4
 
 # pyEDITH's Johnson V zero point at 550 nm, ph s-1 cm-2 nm-1 (the hosts quote
-# zero points per square centimeter); see test_pyedith_pins.py.
-_PYEDITH_V_ZERO_POINT_CM2 = 10374.9964895036
+# zero points per square centimeter); test_pyedith_pins.py asserts it against
+# the host.
+_PYEDITH_V_ZERO_POINT_CM2 = F0_PHOTONS_CM2[550.0]
 
 
 @pytest.fixture(scope="module")
@@ -136,20 +144,8 @@ def test_equal_leaves_at_tabulated_points(zl, zodi_value, host_value):
         pytest.param(
             lambda zl: float(zodi.color_correction(550.0)),
             lambda zl: _host_color(zl, 550.0),
-            0.954359,
+            color(550.0, "linear") / color(550.0, "quadratic"),
             id="color-550nm-linear-against-quadratic",
-        ),
-        pytest.param(
-            lambda zl: float(zodi.specific_intensity_at_location(100.0, 52.0)),
-            lambda zl: _host_t17(zl, 100.0, 52.0),
-            0.993247,
-            id="t17-off-node-100-52",
-        ),
-        pytest.param(
-            lambda zl: float(zodi.specific_intensity_at_location(52.5, 37.5)),
-            lambda zl: _host_t17(zl, 52.5, 37.5),
-            1.050143,
-            id="t17-cell-center-52.5-37.5",
         ),
         pytest.param(
             lambda zl: float(zodi.latitudinal_factor(37.5, model="leinert")),
@@ -163,19 +159,53 @@ def test_documented_convention_differences(zl, zodi_value, host_value, ratio):
     """Fails if a documented interpolation difference from EXOSIMS changes.
 
     Ratios are zodi over EXOSIMS. Table 19 at 550 nm: zodi is piecewise
-    linear in log-log, EXOSIMS a quadratic spline. Table 17 off a node: zodi
-    is bilinear, EXOSIMS a triangulated linear interpolant; at a cell center
-    the triangulated value is the mean of one diagonal pair of corners
-    (here 174.5 against the bilinear mean 183.25 in units of 1e-8, which
-    depends on how the library triangulation splits the square). Latitudinal
-    factor at 37.5 degrees: zodi is linear between nodes, EXOSIMS a cubic
-    spline. The latitudinal factor scales only the exozodi (``scale_JEZ``);
-    the local zodi ``fZ`` never uses it. Tolerance basis: spike, the ratios
-    were measured before the test was written, held to an absolute 5e-4.
+    linear in log-log, EXOSIMS a quadratic spline; the ratio (0.954359) is
+    derived from the independent readings, not frozen. Latitudinal factor at
+    37.5 degrees: zodi is linear between nodes, EXOSIMS a cubic spline (the
+    literal 1.022777 was recomputed independently from the Table 17 row and a
+    cubic spline). The latitudinal factor scales only the exozodi
+    (``scale_JEZ``); the local zodi ``fZ`` never uses it. Tolerance basis:
+    spike, held to an absolute 5e-4.
     """
     np.testing.assert_allclose(
         zodi_value(zl) / host_value(zl), ratio, rtol=0, atol=_RATIO_ATOL
     )
+
+
+@vv.case(
+    "local-zodi",
+    "cross-code-benchmark",
+    reference_code="EXOSIMS",
+    basis="spike",
+)
+@pytest.mark.parametrize(
+    "cell",
+    [
+        pytest.param(CELL_100_52, id="t17-off-node-100-52"),
+        pytest.param(CELL_CENTER, id="t17-cell-center-52.5-37.5"),
+    ],
+)
+def test_table17_bilinear_against_triangulated_host(zl, cell):
+    """Fails if zodi's bilinear Table 17 read or the host's triangulated one moves.
+
+    EXOSIMS interpolates the table with a Delaunay triangulation of a
+    rectangular grid, so inside a cell it uses one of the two linear triangle
+    reads, and which diagonal is a library choice (ratios 0.993247 against
+    1.007832 at (100, 52), 1.050143 against 0.954427 at (52.5, 37.5)). The
+    ratio zodi over host must equal the bilinear value over either analytic
+    triangle read, to an absolute 5e-4; the host value must itself be one of
+    the two triangle reads; and a switch to a bilinear host would match
+    neither. Tolerance basis: spike, 5e-4 absolute in the ratio.
+    """
+    lon, beta = cell["point"]
+    mine = float(zodi.specific_intensity_at_location(lon, beta))
+    host = _host_t17(zl, lon, beta)
+    np.testing.assert_allclose(mine, bilinear(cell), rtol=_RTOL, atol=0)
+    diagonals = triangulated(cell)
+    assert any(abs(host / d - 1.0) < 1e-9 for d in diagonals)
+    ratios = [mine / d for d in diagonals]
+    assert any(abs(mine / host - r) < _RATIO_ATOL for r in ratios)
+    assert abs(host / bilinear(cell) - 1.0) > 1e-3
 
 
 @_FLOAT64
@@ -191,7 +221,8 @@ def test_quadratic_color_equals_exosims(zl, wavelength_nm):
 
     These wavelengths lie between tabulated points, where the default linear
     reading differs by 4.6, 2.8 and 4.9 percent. Observed agreement is below
-    1e-14 relative. Tolerance basis: floating-point, ``rtol=1e-12`` leaves
+    1e-14 relative. The shared color rows also exercise the 500 and 1000 nm
+    tabulated points. Tolerance basis: floating-point, ``rtol=1e-12`` leaves
     about 100 times the observed error.
     """
     np.testing.assert_allclose(
@@ -294,6 +325,7 @@ class _Observatory:
     """Heliocentric position 1 AU along +y, as ``Stark.fZ`` reads it."""
 
     def orbit(self, time, eclip=False):
+        assert eclip is True, "fZ must request ecliptic coordinates"
         return np.array([[0.0, 1.0, 0.0]]) * u.AU
 
 
@@ -314,6 +346,7 @@ class _Targets:
         )
 
     def starprop(self, sInds, time, eclip=False):
+        assert eclip is True, "fZ must request ecliptic coordinates"
         observatory_pc = np.array([[0.0, 1.0, 0.0]]) * (1 * u.AU).to_value("pc")
         return (observatory_pc + 10.0 * self.direction[None, :]) * u.pc
 
@@ -344,27 +377,24 @@ def _host_fz(zl, dlon, beta, wavelength_nm):
     basis="floating-point",
 )
 @pytest.mark.parametrize(
-    ("wavelength_nm", "interpolation"),
-    [(500.0, "linear"), (565.0, "quadratic"), (1000.0, "cubic")],
+    ("wavelength_nm", "keywords"),
+    [row for row in FZ_ROWS if row.id != "fz-565nm-default"],
 )
-def test_local_zodi_flux_ratio_equals_stark_fz(zl, wavelength_nm, interpolation):
+def test_local_zodi_flux_ratio_equals_stark_fz(zl, wavelength_nm, keywords):
     """Fails if ``zodi_flux_ratio`` and ``Stark.fZ`` disagree at a Table 17 node.
 
     Pointing: 135 degrees from the Sun, 30 degrees ecliptic latitude (a
     tabulated node), through the real ``fZ`` geometry, color and photon
-    conversion, with a band zero point of 1e8 ph s-1 m-2 nm-1. At 500 and
-    1000 nm all readings agree; 565 nm lies between table points and uses the
-    quadratic reading EXOSIMS uses. Observed agreement is 2e-15 to 4e-15
-    relative (the unit conversions differ only in how the constants are
-    typed), far inside the 1e-6 first expected for two photon conversions.
-    Tolerance basis: floating-point, ``rtol=1e-12`` leaves more than 250
-    times the observed error.
+    conversion, with a band zero point of 1e8 ph s-1 m-2 nm-1. The call
+    carries the shared row keywords (no ``anchor``, so the public default
+    anchor is exercised). At 500 nm all readings agree; 565 and 1000 nm use
+    the quadratic reading; 1000 nm is a tabulated point, where the cubic and
+    quadratic readings agree. Observed agreement is 2e-15 to
+    4e-15 relative (the unit conversions differ only in how the constants are
+    typed). Tolerance basis: floating-point, ``rtol=1e-12`` leaves more than
+    250 times the observed error.
     """
-    mine = float(
-        zodi.zodi_flux_ratio(
-            135.0, 30.0, wavelength_nm, 1.0e8, interpolation=interpolation
-        )
-    )
+    mine = float(zodi.zodi_flux_ratio(135.0, 30.0, wavelength_nm, FZ_F0_M2, **keywords))
     np.testing.assert_allclose(
         mine, _host_fz(zl, 135.0, 30.0, wavelength_nm), rtol=_RTOL, atol=0
     )
@@ -379,14 +409,15 @@ def test_local_zodi_flux_ratio_equals_stark_fz(zl, wavelength_nm, interpolation)
 def test_local_zodi_flux_ratio_default_reading_differs_from_stark_fz(zl):
     """Fails if the default zodi color reading stops differing from ``Stark.fZ``.
 
-    At 565 nm the default linear reading is 5.255 percent below the quadratic
-    spline EXOSIMS applies, so the ratio is the same 0.94745 as the color
-    ratio at that wavelength. Tolerance basis: spike, an absolute 5e-4 in the
-    ratio.
+    At 565 nm the default linear reading sits below the quadratic spline
+    EXOSIMS applies, so the flux ratio equals the color ratio at that
+    wavelength (about 0.94745), derived here from the independent readings.
+    Tolerance basis: spike, an absolute 5e-4 in the ratio.
     """
-    mine = float(zodi.zodi_flux_ratio(135.0, 30.0, 565.0, 1.0e8))
+    mine = float(zodi.zodi_flux_ratio(135.0, 30.0, 565.0, FZ_F0_M2))
+    expected = color(565.0, "linear") / color(565.0, "quadratic")
     np.testing.assert_allclose(
-        mine / _host_fz(zl, 135.0, 30.0, 565.0), 0.947446, rtol=0, atol=_RATIO_ATOL
+        mine / _host_fz(zl, 135.0, 30.0, 565.0), expected, rtol=0, atol=_RATIO_ATOL
     )
 
 

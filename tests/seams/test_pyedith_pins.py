@@ -1,8 +1,9 @@
 """Seam pins between zodi and pyEDITH, run against the installed pyEDITH.
 
 Dropped from collection by ``conftest.py`` when pyEDITH is not installed.
-The zodi side of every pin is also held as a literal in
-``test_host_pin_values.py``, which runs without the host.
+The zodi side of every pin is also asserted against an independent
+reference in ``test_host_pin_values.py``, which runs without the host; both
+files draw their argument tuples from ``test_pin_cases.py``.
 
 An equality pin holds to ``rtol=1e-12`` in float64. A difference pin holds
 the documented ratio zodi over pyEDITH to an absolute 5e-4, so a silent
@@ -14,8 +15,6 @@ pyEDITH's local zodi fixes the solar longitude difference at 135 degrees and
 takes the absolute Table 19 radiance, so zodi is called with
 ``anchor="table19"``. Zero points are the host's own Johnson values.
 """
-
-import logging
 
 import astropy.units as u
 import ineedvalidation as vv
@@ -30,15 +29,18 @@ from pyEDITH.astrophysical_scene import (
 )
 from pyEDITH.exposure_time_calculator import calculate_CRbez
 from pyEDITH.units import DIMENSIONLESS, INV_SQUARE_ARCSEC, PHOTON_FLUX_DENSITY, ZODI
+from test_pin_cases import (
+    F0_PHOTONS_CM2,
+    PYEDITH_ROWS,
+    color,
+)
 
 import zodi
-
-logging.disable(logging.CRITICAL)
 
 _FLOAT64 = pytest.mark.float64_only(reason="rtol 1e-12 against a float64 host")
 _RTOL = 1e-12
 _RATIO_ATOL = 5e-4
-_CM2_TO_M2 = 1.0e4
+_CM2_TO_M2 = const.m22cm2
 
 
 def _host_f0(wavelength_um):
@@ -56,10 +58,10 @@ def _host_local_zodi(beta_deg, wavelength_um):
     value = calc_zodi_flux(
         sky.dec, sky.ra, np.array([wavelength_um]) * u.um, _host_f0(wavelength_um)
     )
-    return float(np.asarray(value.value)[0])
+    return float(np.asarray(value.to_value(INV_SQUARE_ARCSEC))[0])
 
 
-def _zodi_local_zodi(beta_deg, wavelength_um, interpolation="linear"):
+def _zodi_local_zodi(beta_deg, wavelength_um, **keywords):
     """zodi flux ratio with the host's zero point and its 135 degree convention."""
     f0 = float(_host_f0(wavelength_um).value[0]) * _CM2_TO_M2
     return float(
@@ -69,7 +71,7 @@ def _zodi_local_zodi(beta_deg, wavelength_um, interpolation="linear"):
             wavelength_um * 1000.0,
             f0,
             anchor="table19",
-            interpolation=interpolation,
+            **keywords,
         )
     )
 
@@ -82,7 +84,7 @@ def _host_exozodi(abs_mag, v_mag, n_zodi, wavelength_um, band_mag):
         np.array([wavelength_um]) * u.um,
         np.array([band_mag]) * u.mag,
     )
-    return float(np.asarray(value.value).ravel()[0])
+    return float(np.asarray(value.to_value(INV_SQUARE_ARCSEC)).ravel()[0])
 
 
 @_FLOAT64
@@ -141,47 +143,43 @@ def _host_scaled_exozodi(flux_ratio, radius_au, distance_pc):
     reference_code="pyEDITH",
     basis="floating-point",
 )
-@pytest.mark.parametrize("radius_au", [1.0, 0.5])
-def test_exozodi_radial_scaling_equals_pyedith(radius_au):
-    """Fails if the ``1 / r**2`` scaling or its color term disagrees.
-
-    The colored star of the exozodi pin (absolute magnitude 5.2 at 10 pc,
-    3 zodi, band 0.3 mag brighter than V) at 1.0 and 0.5 AU (0.1 and 0.05
-    arcsec). The host value is the real ``calculate_CRbez`` scaling; zodi is
-    the V-band chain at the radius times the color term. Observed agreement is
-    below 1e-15 relative. Tolerance basis: floating-point, ``rtol=1e-12``.
-    """
-    base = _host_exozodi(5.2, 5.2, 3.0, 1.0, 4.9)
-    host = _host_scaled_exozodi(base, radius_au, 10.0)
-    mine = float(zodi.exozodi_flux_ratio_v(3.0, 5.2, radius_au)) * 10.0 ** (0.4 * 0.3)
-    np.testing.assert_allclose(mine, host, rtol=_RTOL, atol=0)
-
-
-@_FLOAT64
-@vv.case(
-    "exozodi-conventions",
-    "cross-code-benchmark",
-    reference_code="pyEDITH",
-    basis="exact-algebra",
+@pytest.mark.parametrize(
+    ("projected_au", "true_au"),
+    [
+        pytest.param(1.0, 1.0, id="planet-in-sky-plane"),
+        pytest.param(0.5, 1.0, id="planet-out-of-sky-plane"),
+    ],
 )
-def test_exozodi_radius_is_projected_separation():
-    """Fails if the exozodi radius convention of either code changes.
+def test_exozodi_radial_scaling_equals_pyedith(projected_au, true_au):
+    """Fails if the ``1 / r**2`` scaling or its radius convention disagrees.
 
-    pyEDITH scales the exozodi with the projected angular separation; zodi
-    takes the radius from the caller, and a caller with the true planet-star
-    distance gets a different answer whenever the planet is not in the sky
-    plane. Here the true radius is 1.0 AU and the projected separation 0.5 AU
-    (0.05 arcsec at 10 pc): pyEDITH equals zodi at the projected radius, and
-    zodi at the true radius is smaller by the square of the ratio, a factor
-    of four. Tolerance basis: exact-algebra (``1 / r**2``), ``rtol=1e-12``.
+    V-band inputs (absolute and apparent magnitude 5.2 at 10 pc, 3 zodi, band
+    equal to V) isolate the radius from the stellar color, which the exozodi
+    pin above covers. pyEDITH scales the exozodi with the projected angular
+    separation (0.1 or 0.05 arcsec here) through the real ``calculate_CRbez``;
+    zodi takes the radius from the caller, so it equals the host at the
+    projected radius. The true radius is 1.0 AU: where the planet is out of
+    the sky plane, zodi called with the true radius is smaller than the host
+    by the square of the radius ratio, here a factor of four. Observed
+    agreement is below 1e-15 relative. Tolerance basis: floating-point,
+    ``rtol=1e-12``.
     """
-    base = _host_exozodi(5.2, 5.2, 3.0, 1.0, 4.9)
-    host = _host_scaled_exozodi(base, 0.5, 10.0)
-    color = 10.0 ** (0.4 * 0.3)
-    projected = float(zodi.exozodi_flux_ratio_v(3.0, 5.2, 0.5)) * color
-    true = float(zodi.exozodi_flux_ratio_v(3.0, 5.2, 1.0)) * color
-    np.testing.assert_allclose(host, projected, rtol=_RTOL, atol=0)
-    np.testing.assert_allclose(host / true, 4.0, rtol=_RTOL, atol=0)
+    base = _host_exozodi(5.2, 5.2, 3.0, 0.55, 5.2)
+    host = _host_scaled_exozodi(base, projected_au, 10.0)
+    at_projected = float(zodi.exozodi_flux_ratio_v(3.0, 5.2, projected_au))
+    at_true = float(zodi.exozodi_flux_ratio_v(3.0, 5.2, true_au))
+    np.testing.assert_allclose(at_projected, host, rtol=_RTOL, atol=0)
+    np.testing.assert_allclose(
+        host / at_true, (true_au / projected_au) ** 2, rtol=_RTOL, atol=0
+    )
+
+
+_EQUAL_IDS = {
+    "30deg-500nm-default",
+    "30deg-1000nm-default",
+    "30deg-550nm-cubic",
+    "30deg-1600nm-cubic",
+}
 
 
 @_FLOAT64
@@ -192,15 +190,10 @@ def test_exozodi_radius_is_projected_separation():
     basis="floating-point",
 )
 @pytest.mark.parametrize(
-    ("beta_deg", "wavelength_um", "interpolation"),
-    [
-        pytest.param(30.0, 0.5, "linear", id="30deg-500nm-tabulated"),
-        pytest.param(30.0, 1.0, "linear", id="30deg-1000nm-tabulated"),
-        pytest.param(30.0, 0.55, "cubic", id="30deg-550nm-cubic"),
-        pytest.param(30.0, 1.6, "cubic", id="30deg-1600nm-cubic"),
-    ],
+    ("beta_deg", "wavelength_nm", "keywords"),
+    [row for row in PYEDITH_ROWS if row.id in _EQUAL_IDS],
 )
-def test_local_zodi_equals_pyedith(beta_deg, wavelength_um, interpolation):
+def test_local_zodi_equals_pyedith(beta_deg, wavelength_nm, keywords):
     """Fails if zodi and ``calc_zodi_flux`` disagree where they should agree.
 
     Latitude 30 degrees is a Table 17 node, so position agrees. The 500 and
@@ -211,8 +204,9 @@ def test_local_zodi_equals_pyedith(beta_deg, wavelength_um, interpolation):
     basis: floating-point, ``rtol=1e-12`` leaves about 100 times the observed
     error.
     """
+    wavelength_um = wavelength_nm / 1000.0
     np.testing.assert_allclose(
-        _zodi_local_zodi(beta_deg, wavelength_um, interpolation),
+        _zodi_local_zodi(beta_deg, wavelength_um, **keywords),
         _host_local_zodi(beta_deg, wavelength_um),
         rtol=_RTOL,
         atol=0,
@@ -228,7 +222,12 @@ def test_local_zodi_equals_pyedith(beta_deg, wavelength_um, interpolation):
 @pytest.mark.parametrize(
     ("beta_deg", "wavelength_um", "ratio"),
     [
-        pytest.param(30.0, 0.55, 0.954805, id="550nm-linear-against-cubic"),
+        pytest.param(
+            30.0,
+            0.55,
+            color(550.0, "linear") / color(550.0, "cubic"),
+            id="550nm-linear-against-cubic",
+        ),
         pytest.param(90.0, 0.5, 1.052602, id="ecliptic-pole"),
         pytest.param(90.0, 0.55, 1.005030, id="ecliptic-pole-550nm"),
         pytest.param(37.5, 0.5, 1.019568, id="latitude-between-nodes-37.5deg"),
@@ -240,7 +239,8 @@ def test_documented_convention_differences(beta_deg, wavelength_um, ratio):
     """Fails if a documented difference from pyEDITH changes.
 
     Ratios are zodi over pyEDITH, with the default linear reading. At 550 nm
-    zodi is linear in log-log and pyEDITH cubic. At the pole zodi reads the
+    zodi is linear in log-log and pyEDITH cubic; that ratio (0.954805) is
+    derived from the independent readings. At the pole zodi reads the
     tabulated 90 degree column and pyEDITH extrapolates its cubic in
     sin(latitude) from the 75 degree row. At 37.5 degrees, between the 30 and
     45 degree nodes, zodi is linear in latitude and pyEDITH cubic in its
@@ -248,9 +248,9 @@ def test_documented_convention_differences(beta_deg, wavelength_um, ratio):
     row (between the 45 and 60 degree nodes) has the same ratio at 500 and
     1000 nm because the wavelength factor cancels at tabulated wavelengths,
     and the 550 nm pole row is the pole ratio times the 550 nm color ratio
-    (1.052602 * 0.954805). Tolerance basis:
-    spike, the ratios were measured before the test was written, held to an
-    absolute 5e-4.
+    (1.052602 * 0.954805). The position literals were recomputed
+    independently from the Table 17 row and a cubic in sin(latitude).
+    Tolerance basis: spike, held to an absolute 5e-4.
     """
     np.testing.assert_allclose(
         _zodi_local_zodi(beta_deg, wavelength_um)
@@ -271,16 +271,17 @@ def test_documented_convention_differences(beta_deg, wavelength_um, ratio):
 @pytest.mark.parametrize(
     ("wavelength_um", "literal_cm2"),
     [
-        pytest.param(0.5, 12638.8367076876, id="500nm"),
-        pytest.param(0.55, 10374.9964895036, id="550nm"),
-        pytest.param(1.0, 3814.8993028095356, id="1000nm"),
+        pytest.param(nm / 1000.0, cm2, id=f"{nm:.0f}nm")
+        for nm, cm2 in F0_PHOTONS_CM2.items()
     ],
 )
 def test_johnson_zero_points_behind_the_literals(wavelength_um, literal_cm2):
     """Fails if pyEDITH's zero points move from the values the literals use.
 
     The host-free pin values and the EXOSIMS zero-point comparison quote
-    these Johnson zero points, in ph s-1 cm-2 nm-1. Tolerance basis:
+    these Johnson zero points, in ph s-1 cm-2 nm-1, so a common zero-point
+    change cannot cancel between the two sides of the flux-ratio pins.
+    Tolerance basis:
     floating-point, ``rtol=1e-12`` (the table is deterministic).
     """
     np.testing.assert_allclose(
@@ -304,9 +305,12 @@ def test_v_zero_point_against_hwoutils_johnson_v():
     ratio against the EXOSIMS Vega integration is 1.0370). Tolerance basis:
     spike, an absolute 5e-4 in the ratio.
     """
-    wavelength_m = 550.0e-9
+    wavelength_m = 550.0 * const.nm2m
     photons_m2_nm = (
-        const.JOHNSON_V_VEGA_ZERO_POINT_JY * 1.0e-26 / (const.h * wavelength_m) * 1.0e-9
+        const.JOHNSON_V_VEGA_ZERO_POINT_JY
+        * const.Jy
+        / (const.h * wavelength_m)
+        * const.nm2m
     )
     host = float(_host_f0(0.55).value[0]) * _CM2_TO_M2
     np.testing.assert_allclose(host / photons_m2_nm, 1.0399, rtol=0, atol=_RATIO_ATOL)
