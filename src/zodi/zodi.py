@@ -93,7 +93,9 @@ def _table19_radiance(xp, wavelength_nm, interpolation="linear"):
 def _fold_longitude(xp, dlon_deg):
     """Fold a longitude difference of any sign or turn count onto [0, 180] deg."""
     dlon = xp.asarray(dlon_deg)
-    return xp.abs(xp.remainder(dlon + 180.0, 360.0) - 180.0)
+    # Weak Python scalars only: ``remainder`` would stage a float64 constant
+    # into a float32 trace.
+    return xp.abs(dlon - 360.0 * xp.floor((dlon + 180.0) / 360.0))
 
 
 def position_factor(dlon_deg, beta_deg):
