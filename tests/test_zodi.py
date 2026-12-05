@@ -66,6 +66,46 @@ def test_position_factor_wraps_longitude():
     np.testing.assert_allclose(expected, 0.903218, atol=5e-7)
 
 
+@pytest.mark.parametrize(
+    "dlon, folded",
+    [
+        (180.0, 180.0),
+        (-180.0, 180.0),
+        (540.0, 180.0),
+        (360.0, 0.0),
+        (-360.0, 0.0),
+        (-0.0, 0.0),
+    ],
+)
+def test_longitude_fold_edge_cases(dlon, folded):
+    """Fold boundaries land on the matching table row.
+
+    Truth source: the same lookup at the folded angle (180 and 0 deg are
+    table rows). Tolerance basis: exact (these angles fold without
+    rounding), so a plain equality at rtol 1e-14.
+    """
+    np.testing.assert_allclose(
+        zodi.position_factor(dlon, 30.0), zodi.position_factor(folded, 30.0), rtol=1e-14
+    )
+
+
+def test_longitude_fold_gradient_is_finite_at_the_fold():
+    """The fold differentiates to finite values and a float32 input stays float32.
+
+    The dtype check guards the longitude fold against staging a float64
+    constant; the numpy path promotes to the float64 tables by design.
+    """
+    jax = pytest.importorskip("jax")
+    jnp = jax.numpy
+    for dlon in (180.0, -180.0, 360.0, 0.0):
+        grad = jax.grad(lambda x: zodi.position_factor(x, 30.0))(jnp.asarray(dlon))
+        assert np.isfinite(float(grad))
+    out = jax.jit(lambda x: zodi.position_factor(x, 30.0))(
+        jnp.asarray(200.0, dtype=jnp.float32)
+    )
+    assert out.dtype == jnp.float32
+
+
 def test_clamp_contract_matches_nearest_tabulated_cell():
     """Out-of-grid queries return the nearest tabulated cell.
 
