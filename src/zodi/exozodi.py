@@ -60,6 +60,7 @@ inclination into [0, 90] deg, with three published models available (see
 :func:`latitudinal_factor`).
 """
 
+import functools
 import math
 
 import numpy as np
@@ -255,7 +256,25 @@ def theta_from_inclination(inclination_deg):
     return 90.0 - beta
 
 
-def latitudinal_factor(theta_deg, model="leinert", interp_lon_deg=135.0):
+@functools.cache
+def _latitudinal_reference(model, interp_lon_deg, reference):
+    """In-plane-normalized factor at the viewing geometry that defines one zodi."""
+    if reference == "face_on":
+        return float(latitudinal_factor(90.0, model, interp_lon_deg))
+    if reference == "isotropic":
+        # mean over uniform cos(i) with theta = 90 deg - i, so the weight is
+        # cos(theta) d(theta); the 0.05 deg grid holds every table latitude
+        theta = np.linspace(0.0, 90.0, 1801)
+        radians = np.deg2rad(theta)
+        integrand = latitudinal_factor(theta, model, interp_lon_deg) * np.cos(radians)
+        steps = np.diff(radians)
+        return float(0.5 * np.sum(steps * (integrand[1:] + integrand[:-1])))
+    raise ValueError("reference must be 'plane', 'face_on', or 'isotropic'")
+
+
+def latitudinal_factor(
+    theta_deg, model="leinert", interp_lon_deg=135.0, *, reference="plane"
+):
     """Latitudinal brightness factor of the dust disk.
 
     Three published models (see the EXOSIMS Fundamental Concepts
@@ -282,6 +301,13 @@ def latitudinal_factor(theta_deg, model="leinert", interp_lon_deg=135.0):
         interp_lon_deg: Table 17 longitude of the ``"leinert"`` profile;
             static configuration, snapped to the nearest tabulated
             longitude.
+        reference: Viewing geometry at which the exozodi level is defined,
+            that is, where the factor is 1 and one zodi has its reference
+            surface brightness. ``"plane"`` (the default) is each model's
+            published normalization in the plane of the disk.
+            ``"face_on"`` divides by the factor at theta = 90 deg.
+            ``"isotropic"`` divides by the mean of the factor over randomly
+            oriented disks (uniform ``cos(inclination)``).
 
     Returns:
         Dimensionless latitudinal factor.
@@ -289,16 +315,20 @@ def latitudinal_factor(theta_deg, model="leinert", interp_lon_deg=135.0):
     xp = array_namespace(theta_deg)
     theta = xp.asarray(theta_deg)
     if model == "lindler2006":
-        return (2.44 - 0.0403 * theta + 0.000269 * theta**2) / 2.44
-    if model == "stark2014":
+        factor = (2.44 - 0.0403 * theta + 0.000269 * theta**2) / 2.44
+    elif model == "stark2014":
         s = xp.sin(theta * (np.pi / 180.0))
-        return 1.02 - 0.566 * s - 0.884 * s**2 + 0.853 * s**3
-    if model == "leinert":
+        factor = 1.02 - 0.566 * s - 0.884 * s**2 + 0.853 * s**3
+    elif model == "leinert":
         row = int(np.argmin(np.abs(tables.LON_GRID_DEG - float(interp_lon_deg))))
         profile = tables.TABLE17_FILLED[row]
         profile = profile / profile[0]
-        return interp1d_clamped(tables.BETA_GRID_DEG, profile, theta)
-    raise ValueError("model must be 'leinert', 'lindler2006', or 'stark2014'")
+        factor = interp1d_clamped(tables.BETA_GRID_DEG, profile, theta)
+    else:
+        raise ValueError("model must be 'leinert', 'lindler2006', or 'stark2014'")
+    if reference == "plane":
+        return factor
+    return factor / _latitudinal_reference(model, float(interp_lon_deg), reference)
 
 
 def blackbody_spectral_radiance(wavelength_um, temperature_k):

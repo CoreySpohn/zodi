@@ -109,6 +109,85 @@ class TestLatitudinalFactor:
         with pytest.raises(ValueError):
             exozodi.latitudinal_factor(0.0, model="nope")
 
+    @vv.case("exozodi-conventions", "code-verification", basis="exact-algebra")
+    def test_plane_reference_is_the_published_normalization(self, xp):
+        """Fails if naming the default reference changes any value."""
+        theta = xp.asarray(np.array([0.0, 12.5, 30.0, 61.0, 90.0]))
+        for model in ("leinert", "lindler2006", "stark2014"):
+            np.testing.assert_array_equal(
+                np.asarray(
+                    exozodi.latitudinal_factor(theta, model=model, reference="plane")
+                ),
+                np.asarray(exozodi.latitudinal_factor(theta, model=model)),
+            )
+
+    @vv.case(
+        "exozodi-conventions",
+        "code-verification",
+        srq="exozodi surface brightness versus stellar type and separation",
+    )
+    def test_reference_constants_match_their_closed_forms(self):
+        """Fails if a reference divides by the wrong constant.
+
+        Face-on divides by the factor at theta = 90 deg. Isotropic divides
+        by the mean over uniform cos(i), the integral of f(theta) cos(theta)
+        over theta, which has a closed form for each model: term by term
+        for the two polynomials and segment by segment for the piecewise
+        linear table profile. The quadrature inside the library is a
+        trapezoid rule at 0.05 deg, converged to 2e-8 (measured against a
+        grid 100 times finer); the bound is 1e-7.
+        """
+        from zodi import tables
+
+        deg = 180.0 / np.pi
+        row = int(np.argmin(np.abs(tables.LON_GRID_DEG - 135.0)))
+        profile = tables.TABLE17_FILLED[row] / tables.TABLE17_FILLED[row][0]
+        beta = np.deg2rad(tables.BETA_GRID_DEG)
+        slope = np.diff(profile) / np.diff(beta)
+        leinert_mean = np.sum(
+            profile[1:] * np.sin(beta[1:])
+            - profile[:-1] * np.sin(beta[:-1])
+            + slope * np.diff(np.cos(beta))
+        )
+        lindler_mean = (
+            2.44
+            - 0.0403 * deg * (np.pi / 2 - 1.0)
+            + 0.000269 * deg**2 * (np.pi**2 / 4 - 2.0)
+        ) / 2.44
+        stark_mean = 1.02 - 0.566 / 2 - 0.884 / 3 + 0.853 / 4
+        expected = {
+            "leinert": (77.0 / 179.0, leinert_mean, 0.4302, 0.6643),
+            "lindler2006": (0.9919 / 2.44, lindler_mean, 0.4065, 0.6290),
+            "stark2014": (0.423, stark_mean, 0.4230, 0.6556),
+        }
+        theta = np.array([0.0, 20.0, 45.0, 90.0])
+        for model, (face_on, mean, face_on_4, mean_4) in expected.items():
+            plane = exozodi.latitudinal_factor(theta, model=model)
+            np.testing.assert_allclose(
+                plane / exozodi.latitudinal_factor(theta, model, reference="face_on"),
+                face_on,
+                rtol=1e-12,
+            )
+            np.testing.assert_allclose(
+                plane / exozodi.latitudinal_factor(theta, model, reference="isotropic"),
+                mean,
+                rtol=1e-7,
+            )
+            np.testing.assert_allclose([face_on, mean], [face_on_4, mean_4], atol=5e-5)
+
+    def test_face_on_reference_is_one_face_on_on_both_backends(self, xp):
+        """Fails if the reference constant is lost or recast on a backend."""
+        for model in ("leinert", "lindler2006", "stark2014"):
+            got = exozodi.latitudinal_factor(
+                xp.asarray(90.0), model=model, reference="face_on"
+            )
+            eps = np.finfo(np.asarray(got).dtype).eps
+            np.testing.assert_allclose(got, 1.0, rtol=8 * eps, atol=0)
+
+    def test_unknown_reference_raises(self):
+        with pytest.raises(ValueError, match="reference must be"):
+            exozodi.latitudinal_factor(0.0, reference="nope")
+
 
 class TestBlackbody:
     def test_wien_peak_location(self):
