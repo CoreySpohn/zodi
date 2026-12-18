@@ -69,12 +69,16 @@ def main():
     flambda = np.array([0.8, 1.0, 1.3])
     bandwidth = 110.0
     f0v = 1.0e10
-    ours = zexo.jez0(f0v, mv, lum, flambda, bandwidth)
+    # zodi stores the reference value at the EEID and EXOSIMS (3.6.6 and
+    # later) at 1 AU, so the comparison is made at 1 AU for one zodi
+    ours = zexo.scale_jez(
+        zexo.jez0(f0v, mv, lum, flambda, bandwidth), 1.0, 1.0, 1.0, lum
+    )
     zl.F0V = f0v * u.ph / u.s / u.m**2 / u.nm
     theirs = zl.calc_JEZ0(mv, lum, flambda, bandwidth * u.nm).to_value(
         u.ph / u.s / u.m**2 / u.arcsec**2
     )
-    report.append(("calc_JEZ0 magnitude chain", ours, theirs))
+    report.append(("calc_JEZ0 magnitude chain at 1 AU", ours, theirs))
 
     print("quantity                                            max rel diff")
     for name, a, b in report:
