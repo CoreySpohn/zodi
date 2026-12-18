@@ -28,7 +28,7 @@ from hwoutils import constants as const
 
 from zodi import tables, units
 from zodi._interp import interp1d_clamped, interp2d_bilinear_clamped
-from zodi._xp import _working_inputs
+from zodi._xp import _working_inputs, array_namespace
 
 __all__ = [
     "AYO_DEFAULT_ZODI_MAG_V",
@@ -37,6 +37,8 @@ __all__ = [
     "ayo_default_ab_mag",
     "color_correction",
     "position_factor",
+    "reddening_factor",
+    "solar_color_correction",
     "specific_intensity",
     "specific_intensity_at_location",
     "surface_brightness_ab_mag",
@@ -47,6 +49,10 @@ __all__ = [
 AYO_DEFAULT_ZODI_MAG_V = 22.0
 # V-band effective wavelength used as the AYO reference, nm.
 V_BAND_WAVELENGTH_NM = 550.0
+
+# Eq. 22 of Leinert et al. (1998) is stated for 220 nm to 2.5 um.
+_REDDENING_MIN_NM = 220.0
+_REDDENING_MAX_NM = 2500.0
 
 _LOG_T19_LAM_UM = np.log10(tables.TABLE19_WAVELENGTH_UM)
 _LOG_T19_RADIANCE = np.log10(tables.TABLE19_RADIANCE_W_M2_SR_UM)
@@ -129,6 +135,109 @@ def color_correction(wavelength_nm, reference_wavelength_nm=500.0, photon_units=
     factor = _table19_radiance(xp, wavelength_nm) / _table19_radiance(
         xp, reference_wavelength_nm
     )
+    if photon_units:
+        return factor * units.photon_ratio_factor(
+            wavelength_nm, reference_wavelength_nm
+        )
+    return factor
+
+
+def reddening_factor(wavelength_nm, elongation_deg=90.0):
+    """Leinert et al. (1998) Eq. 22 reddening of the zodiacal light, relative to 500 nm.
+
+    The factor ``f_co = 1 + s * log10(lambda / 500 nm)`` multiplies a solar
+    spectrum to give the zodiacal color. ``f_co = 1`` is solar color. The
+    slope is ``s = 0.9`` blue of 500 nm and ``0.6`` red of it at 90 deg
+    elongation, and ``1.2`` and ``0.8`` at 30 deg. It is interpolated
+    linearly in elongation between 30 and 90 deg and held at the end values
+    outside, as the paper states for elongations below 30 and above 90 deg.
+
+    Eq. 22 is stated for 220 nm to 2.5 um. Wavelengths outside that range
+    are clamped to its ends (the library's edge-clamp convention), so the
+    factor is flat there and carries no gradient with wavelength. The
+    reddening is a scattered-light property: it does not describe the
+    thermal emission that takes over beyond about 3 um.
+
+    Args:
+        wavelength_nm: Wavelength in nm.
+        elongation_deg: Solar elongation in degrees; the slope is the one
+            at this elongation. Broadcasts against ``wavelength_nm``.
+
+    Returns:
+        Dimensionless factor, exactly 1 at 500 nm for every elongation.
+    """
+    xp, (wavelength_nm, elongation_deg) = _working_inputs(wavelength_nm, elongation_deg)
+    lam = xp.clip(xp.asarray(wavelength_nm), _REDDENING_MIN_NM, _REDDENING_MAX_NM)
+    weight = xp.clip((90.0 - xp.asarray(elongation_deg)) / 60.0, 0.0, 1.0)
+    slope_blue = 0.9 + 0.3 * weight
+    slope_red = 0.6 + 0.2 * weight
+    log_ratio = xp.log10(lam / 500.0)
+    slope = xp.where(lam < 500.0, slope_blue, slope_red)
+    return 1.0 + slope * log_ratio
+
+
+def solar_color_correction(
+    wavelength_nm,
+    solar_wavelength_nm,
+    solar_flux,
+    reference_wavelength_nm=500.0,
+    photon_units=False,
+    elongation_deg=90.0,
+):
+    """Analytic zodiacal color ratio (Leinert et al. 1998, Eq. 14 with Eq. 22).
+
+    The zodiacal light is the solar spectrum times the reddening factor of
+    :func:`reddening_factor`. The color ratio is
+
+        F_sun(lambda) f_co(lambda) / (F_sun(lambda_ref) f_co(lambda_ref)).
+
+    This is the physical alternative to :func:`color_correction`, which
+    reads Table 19 by log-log interpolation (the convention of the yield
+    codes, and the default). Table 19 has no point between 1.2 and 2.2 um;
+    this form needs none. In photon units the ratio gains exactly
+    ``lambda / lambda_ref``, as in :func:`color_correction`.
+
+    The solar spectrum is a caller input; the library bundles none. It is
+    read by linear interpolation in log10-log10 space, so it must be
+    positive, and a power law is reproduced exactly. Pass a spectrum that is
+    smoothed or band-averaged to the resolution of interest: a line-resolved
+    spectrum puts the line structure into the color. Wavelengths outside the
+    spectrum's grid take the edge value (clamped, as in the table
+    interpolation), and outside 220 nm to 2.5 um the reddening factor is
+    clamped (see :func:`reddening_factor`); both are safe under
+    ``jax.jit``.
+
+    Args:
+        wavelength_nm: Target wavelength in nm.
+        solar_wavelength_nm: Strictly increasing wavelength grid of the
+            solar spectrum in nm, shape (n,).
+        solar_flux: Positive solar spectral flux per unit wavelength on that
+            grid, shape (n,); any consistent units, since only ratios enter.
+        reference_wavelength_nm: Reference wavelength in nm.
+        photon_units: If True, return the photon-unit ratio.
+        elongation_deg: Solar elongation in degrees (see
+            :func:`reddening_factor`).
+
+    Returns:
+        Dimensionless color ratio, target over reference.
+    """
+    xp, (wavelength_nm, reference_wavelength_nm, elongation_deg, solar_flux) = (
+        _working_inputs(
+            wavelength_nm, reference_wavelength_nm, elongation_deg, solar_flux
+        )
+    )
+    # A host grid stays host data so the interpolator keeps its precision staging.
+    if array_namespace(solar_wavelength_nm) is array_namespace():
+        log_grid = np.log10(np.asarray(solar_wavelength_nm, dtype=np.float64))
+    else:
+        log_grid = xp.log10(solar_wavelength_nm)
+    log_flux = xp.log10(xp.asarray(solar_flux))
+
+    def _zodi_spectrum(lam):
+        log_sun = interp1d_clamped(log_grid, log_flux, xp.log10(xp.asarray(lam)))
+        return 10.0**log_sun * reddening_factor(lam, elongation_deg)
+
+    factor = _zodi_spectrum(wavelength_nm) / _zodi_spectrum(reference_wavelength_nm)
     if photon_units:
         return factor * units.photon_ratio_factor(
             wavelength_nm, reference_wavelength_nm

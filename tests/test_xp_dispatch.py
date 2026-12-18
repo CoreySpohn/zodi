@@ -82,3 +82,25 @@ np.testing.assert_array_equal(actual, flux.astype(wave.dtype) * calibration)
         text=True,
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_analytic_color_functions_follow_the_input_backend(xp):
+    """numpy in gives numpy out and jax in gives jax out for both new functions."""
+    from hwoutils.numerics import eps
+
+    from zodi import reddening_factor, solar_color_correction
+
+    lam = np.array([400.0, 700.0, 1537.0])
+    grid = np.geomspace(200.0, 3000.0, 9)
+    flux = (grid / 500.0) ** -2.0
+    expected = solar_color_correction(lam, grid, flux, 1055.0)
+    out = solar_color_correction(xp.asarray(lam), grid, xp.asarray(flux), 1055.0)
+    assert type(out) is type(xp.asarray(lam))
+    np.testing.assert_allclose(
+        np.asarray(out), expected, rtol=200 * eps(out.dtype), atol=0
+    )
+    red = reddening_factor(xp.asarray(lam))
+    assert type(red) is type(xp.asarray(lam))
+    np.testing.assert_allclose(
+        np.asarray(red), reddening_factor(lam), rtol=20 * eps(red.dtype), atol=0
+    )

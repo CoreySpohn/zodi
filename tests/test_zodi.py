@@ -1,5 +1,6 @@
 """Local zodi model: table reproduction, conventions, and invariants."""
 
+import ineedvalidation as vv
 import numpy as np
 import pytest
 from hwoutils import constants as const
@@ -92,6 +93,139 @@ def test_color_correction_photon_units_factor():
     power = zodi.color_correction(1200.0)
     photon = zodi.color_correction(1200.0, photon_units=True)
     np.testing.assert_allclose(photon / power, 1200.0 / 500.0, rtol=1e-14)
+
+
+# Leinert et al. (1998) Eq. 22 slopes: (blue of 500 nm, red of 500 nm).
+EQ22_SLOPES = {30.0: (1.2, 0.8), 90.0: (0.9, 0.6)}
+
+
+@pytest.mark.parametrize("elongation", [0.0, 30.0, 60.0, 90.0, 135.0])
+@vv.case("local-zodi", "code-verification")
+def test_reddening_factor_is_one_at_500_nm_and_continuous(elongation):
+    """Fails if the factor leaves 1 at 500 nm or jumps across it.
+
+    Tolerance basis: exact-algebra (log10 of 1 is 0, so the factor is 1 for
+    any slope); the continuity step is the linear slope times 1e-9 in log10.
+    """
+    np.testing.assert_allclose(
+        zodi.reddening_factor(500.0, elongation), 1.0, rtol=0, atol=0
+    )
+    below = zodi.reddening_factor(500.0 * (1.0 - 1e-9), elongation)
+    above = zodi.reddening_factor(500.0 * (1.0 + 1e-9), elongation)
+    np.testing.assert_allclose([below, above], 1.0, rtol=0, atol=2e-9)
+
+
+@pytest.mark.parametrize("elongation", [30.0, 90.0])
+@vv.case("local-zodi", "code-verification")
+def test_reddening_factor_tabulated_slopes(elongation):
+    """Eq. 22 slopes at the two tabulated elongations, typed from the paper.
+
+    Tolerance basis: exact-algebra (the factor is 1 + s log10(lambda/500)).
+    """
+    blue, red = EQ22_SLOPES[elongation]
+    np.testing.assert_allclose(
+        zodi.reddening_factor(250.0, elongation), 1.0 + blue * np.log10(0.5), rtol=1e-14
+    )
+    np.testing.assert_allclose(
+        zodi.reddening_factor(2000.0, elongation), 1.0 + red * np.log10(4.0), rtol=1e-14
+    )
+
+
+@vv.case("local-zodi", "code-verification")
+def test_reddening_factor_elongation_interpolation_and_clamps():
+    """Slopes are linear in elongation between 30 and 90 deg and held outside.
+
+    Tolerance basis: exact-algebra. At 60 deg the slopes are the means of
+    the 30 and 90 deg values (1.05 and 0.7).
+    """
+    np.testing.assert_allclose(
+        zodi.reddening_factor(2000.0, 60.0), 1.0 + 0.7 * np.log10(4.0), rtol=1e-14
+    )
+    np.testing.assert_allclose(
+        zodi.reddening_factor(250.0, 60.0), 1.0 + 1.05 * np.log10(0.5), rtol=1e-14
+    )
+    for lam in (250.0, 2000.0):
+        np.testing.assert_allclose(
+            zodi.reddening_factor(lam, 10.0), zodi.reddening_factor(lam, 30.0)
+        )
+        np.testing.assert_allclose(
+            zodi.reddening_factor(lam, 150.0), zodi.reddening_factor(lam, 90.0)
+        )
+
+
+@vv.case("local-zodi", "code-verification")
+def test_reddening_factor_clamps_outside_stated_range():
+    """The factor is held at its 220 nm and 2.5 um values outside Eq. 22's range."""
+    np.testing.assert_allclose(
+        zodi.reddening_factor(100.0), zodi.reddening_factor(220.0), rtol=1e-14
+    )
+    np.testing.assert_allclose(
+        zodi.reddening_factor(5000.0), zodi.reddening_factor(2500.0), rtol=1e-14
+    )
+
+
+@pytest.mark.parametrize("elongation", [30.0, 90.0])
+@vv.case("local-zodi", "code-verification")
+def test_solar_color_flat_spectrum_is_reddening_ratio(elongation):
+    """A flat solar spectrum leaves only the Eq. 22 ratio.
+
+    Tolerance basis: exact-algebra (the interpolated flat spectrum cancels
+    in the ratio).
+    """
+    grid = np.geomspace(200.0, 3000.0, 17)
+    lam = np.array([300.0, 700.0, 1055.0, 1537.0])
+    got = zodi.solar_color_correction(
+        lam, grid, np.full_like(grid, 3.0), 1055.0, elongation_deg=elongation
+    )
+    expected = zodi.reddening_factor(lam, elongation) / zodi.reddening_factor(
+        1055.0, elongation
+    )
+    np.testing.assert_allclose(got, expected, rtol=1e-13)
+
+
+@vv.case("local-zodi", "code-verification")
+def test_solar_color_power_law_spectrum_analytic():
+    """A power-law spectrum gives (lam/ref)**p times the Eq. 22 ratio.
+
+    Tolerance basis: exact-algebra up to the log-log interpolation
+    round-off (a power law is linear in log-log space). Slopes are typed
+    from the paper for 90 deg.
+    """
+    p = -2.3
+    grid = np.geomspace(200.0, 3000.0, 9)
+    flux = (grid / 500.0) ** p
+    lam = np.array([310.0, 640.0, 1537.0])
+
+    def f_co(x):
+        return 1.0 + np.where(x < 500.0, 0.9, 0.6) * np.log10(x / 500.0)
+
+    got = zodi.solar_color_correction(lam, grid, flux)
+    np.testing.assert_allclose(got, (lam / 500.0) ** p * f_co(lam), rtol=1e-12)
+
+
+@vv.case("local-zodi", "code-verification")
+def test_solar_color_clamps_to_solar_grid_edges():
+    """Outside the solar grid the spectrum takes its edge value."""
+    grid = np.geomspace(400.0, 1000.0, 5)
+    flux = (grid / 500.0) ** -2.0
+    got = zodi.solar_color_correction(2000.0, grid, flux, 500.0)
+    expected = (1000.0 / 500.0) ** -2.0 * zodi.reddening_factor(2000.0)
+    np.testing.assert_allclose(got, expected, rtol=1e-12)
+
+
+def test_solar_color_photon_units_factor():
+    grid = np.geomspace(200.0, 3000.0, 9)
+    flux = (grid / 500.0) ** -2.0
+    power = zodi.solar_color_correction(1200.0, grid, flux, 700.0)
+    photon = zodi.solar_color_correction(1200.0, grid, flux, 700.0, photon_units=True)
+    np.testing.assert_allclose(photon / power, 1200.0 / 700.0, rtol=1e-14)
+
+
+def test_color_correction_default_is_unchanged_by_analytic_form():
+    """The Table 19 reading stays the default: 1.2 um still reads the table."""
+    np.testing.assert_allclose(
+        zodi.color_correction(1200.0), 8.1e-7 / 2.6e-6, rtol=1e-12
+    )
 
 
 def test_anchor_conventions_differ_by_constant_ratio():

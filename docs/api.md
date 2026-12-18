@@ -47,3 +47,14 @@ absolute-value symmetry and edge clamping apply.
 `DensityDust(level=3, profile_id="example", calibration_id="example-v1")`
 has no brightness method. These three definitions have no conversion between
 them without a density profile and its line-of-sight integral.
+
+## Analytic zodiacal color
+
+Two functions in `zodi.zodi`, also exported from `zodi`, give the Leinert et
+al. (1998) analytic color as an alternative to the Table 19 reading of
+`color_correction` (conventions section 2.6).
+
+| Function | Definition |
+|---|---|
+| `reddening_factor(wavelength_nm, elongation_deg=90.0)` | Eq. 22 factor $f_\mathrm{co}$ relative to 500 nm; clamped to 220 nm to 2.5 um. |
+| `solar_color_correction(wavelength_nm, solar_wavelength_nm, solar_flux, reference_wavelength_nm=500.0, photon_units=False, elongation_deg=90.0)` | Color ratio of the solar spectrum times $f_\mathrm{co}$, target over reference. The solar spectrum is a caller input; grid edges clamp. |

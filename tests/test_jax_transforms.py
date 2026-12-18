@@ -4,7 +4,13 @@ import numpy as np
 import pytest
 
 from zodi._interp import interp2d_bilinear_clamped
-from zodi.zodi import ab_color_correction, ayo_default_ab_mag, color_correction
+from zodi.zodi import (
+    ab_color_correction,
+    ayo_default_ab_mag,
+    color_correction,
+    reddening_factor,
+    solar_color_correction,
+)
 
 jax = pytest.importorskip("jax")
 jnp = jax.numpy
@@ -109,3 +115,54 @@ def test_core_color_traces_reference_wavelength_with_scalar_target():
         atol=2.5 / np.log(10) * color_rtol,
         rtol=2 * epsilon,
     )
+
+
+def test_solar_color_jit_grad_vmap_match_power_law():
+    """Traced color, wavelength gradient and elongation vmap against closed forms.
+
+    The spectrum is the power law (lam/500)**p on a numpy grid, so the color
+    is (lam/ref)**p f_co(lam)/f_co(ref) with the 90 deg slopes typed from
+    the paper. Tolerance basis: floating-point; allow 200 eps for two
+    log10/exp round trips, the Eq. 22 factors and the ratio (the gradient
+    also differences the interpolation weights).
+    """
+    from hwoutils.numerics import eps
+
+    p, ref, lam = -2.0, 1055.0, 1537.0
+    grid = np.geomspace(200.0, 3000.0, 9)
+    flux = (grid / 500.0) ** p
+
+    def f_co(x):
+        return 1.0 + 0.6 * np.log10(x / 500.0)
+
+    def color(x):
+        return solar_color_correction(x, grid, flux, ref)
+
+    rtol = 200 * eps(jnp.asarray(lam).dtype)
+    expected = (lam / ref) ** p * f_co(lam) / f_co(ref)
+    np.testing.assert_allclose(jax.jit(color)(lam), expected, rtol=rtol, atol=0)
+    d_expected = expected * (p + 0.6 / (np.log(10.0) * f_co(lam))) / lam
+    np.testing.assert_allclose(
+        jax.grad(color)(jnp.asarray(lam)), d_expected, rtol=rtol, atol=0
+    )
+
+    elong = np.array([30.0, 60.0, 90.0])
+    mapped = jax.vmap(
+        lambda e: solar_color_correction(lam, grid, flux, ref, elongation_deg=e)
+    )(jnp.asarray(elong))
+    loop = [
+        solar_color_correction(lam, grid, flux, ref, elongation_deg=e) for e in elong
+    ]
+    np.testing.assert_allclose(mapped, loop, rtol=rtol, atol=0)
+
+
+def test_reddening_factor_grad_matches_slope():
+    """d f_co / d lambda = s / (lambda ln 10) inside the range; zero when clamped."""
+    from hwoutils.numerics import eps
+
+    grad = jax.grad(reddening_factor)
+    rtol = 20 * eps(jnp.asarray(0.0).dtype)
+    np.testing.assert_allclose(
+        grad(jnp.asarray(700.0)), 0.6 / (700.0 * np.log(10.0)), rtol=rtol, atol=0
+    )
+    assert float(grad(jnp.asarray(3000.0))) == 0.0
