@@ -77,6 +77,7 @@ __all__ = [
     "band_average",
     "band_color_factor",
     "blackbody_spectral_radiance",
+    "dust_color",
     "exozodi_flux_ratio_band",
     "exozodi_flux_ratio_v",
     "fit_grey_scatter_constants",
@@ -102,6 +103,10 @@ _SQRT_PLANCK_PREFACTOR = math.sqrt(2 * const.h * const.c**2 / const.um2m**4)
 # almost certainly a nm value passed by mistake (the zodi and units modules
 # take nm), since the Leinert Table 19 spectrum ends at 140 um.
 MAX_WAVELENGTH_UM = 200.0
+
+# Wavelength range in um of the Leinert et al. (1998) Eq. 22 reddening of
+# the zodiacal light relative to the solar spectrum.
+_LOCAL_ZODI_COLOR_RANGE_UM = (0.22, 2.5)
 
 
 def _check_wavelength_um(wavelength_um):
@@ -467,8 +472,75 @@ def band_average(wavelength_um, values, response):
     return total / xp.sum(weight, axis=-1)
 
 
+def dust_color(wavelength_um, kind="grey"):
+    """Color of the dust relative to the illuminating spectrum.
+
+    The dimensionless factor ``rho(lam)`` that multiplies the star
+    spectrum to give the scattered spectrum of the dust, normalized to 1 at
+    0.5 um. Being a ratio of two spectra at one wavelength, it is the same
+    in power and photon units.
+
+    - ``"grey"``: ``rho = 1``; the dust scatters every wavelength alike and
+      the exozodi has the color of its star.
+    - ``"local_zodi"``: the reddening of the zodiacal light relative to the
+      Sun at elongations of 90 deg and beyond (Leinert et al. 1998,
+      Eq. 22): ``1 + 0.9 log10(lam / 0.5 um)`` below 0.5 um and
+      ``1 + 0.6 log10(lam / 0.5 um)`` above, defined from 0.22 to 2.5 um.
+      Applying it to another star assumes that its dust has the color of
+      the solar zodiacal cloud, which is a convention and not a
+      measurement.
+
+    Args:
+        wavelength_um: Wavelength in um.
+        kind: ``"grey"`` or ``"local_zodi"``.
+
+    Returns:
+        Dust color factor with the shape of ``wavelength_um``.
+
+    Raises:
+        ValueError: If ``kind`` is unknown, or if a host wavelength lies
+            outside the range of ``"local_zodi"``. Traced wavelengths are
+            not checked.
+    """
+    xp = array_namespace(wavelength_um)
+    lam = xp.asarray(wavelength_um) * 1.0
+    if kind == "grey":
+        return xp.ones_like(lam)
+    if kind == "local_zodi":
+        if xp is array_namespace():
+            low, high = _LOCAL_ZODI_COLOR_RANGE_UM
+            host = np.asarray(wavelength_um, dtype=np.float64)
+            if np.nanmin(host) < low or np.nanmax(host) > high:
+                raise ValueError(
+                    f"the 'local_zodi' dust color is defined from {low} to {high} um"
+                )
+        slope = xp.where(lam < 0.5, 0.9, 0.6)
+        return 1.0 + slope * xp.log10(lam / 0.5)
+    raise ValueError("kind must be 'grey' or 'local_zodi'")
+
+
+def _dust_color_samples(xp, dtype, wavelength_um, color):
+    """Dust color on the grid from a named curve or the caller's samples.
+
+    A named curve on a host grid is evaluated on the host in float64
+    before it is staged at the working precision.
+    """
+    if not isinstance(color, str):
+        return xp.asarray(color, dtype=dtype)
+    if array_namespace(wavelength_um) is array_namespace():
+        host = np.asarray(wavelength_um, dtype=np.float64)
+        return xp.asarray(dust_color(host, color), dtype=dtype)
+    return dust_color(wavelength_um, color)
+
+
 def band_color_factor(
-    wavelength_um, intensity, response, reference_response, *, photon_units=True
+    wavelength_um,
+    intensity,
+    response,
+    reference_response,
+    *,
+    photon_units=True,
+    dust_color="grey",
 ):
     """Band color factor ``f_lambda`` of a dust spectrum relative to V.
 
@@ -497,6 +569,11 @@ def band_color_factor(
     same units: the magnitude rule is relative to each band's own zero
     point, and this factor is relative to the V-band value.
 
+    A dust color other than grey multiplies the spectrum inside both band
+    means (see :func:`dust_color`). For smooth bands the result is the
+    grey factor times the dust color at the band center over that at the
+    reference band center.
+
     Args:
         wavelength_um: Increasing wavelength grid in um covering both
             bands, shape ``(n,)``.
@@ -510,6 +587,9 @@ def band_color_factor(
         photon_units: Weight the spectrum by wavelength so the means are
             photon rates. Pass False for an energy-unit ratio, or for a
             spectrum that is already in photon units.
+        dust_color: Color of the dust relative to ``intensity``: ``"grey"``
+            (the default, no change), ``"local_zodi"``, or samples of the
+            color factor on the grid.
 
     Returns:
         Dimensionless band color factor, 1 when the two responses are the
@@ -518,11 +598,13 @@ def band_color_factor(
     """
     _check_wavelength_um(wavelength_um)
     xp, dtype = _working_namespace(
-        wavelength_um, intensity, response, reference_response
+        wavelength_um, intensity, response, reference_response, dust_color
     )
     spectrum = xp.asarray(intensity, dtype=dtype)
     if photon_units:
         spectrum = spectrum * xp.asarray(wavelength_um, dtype=dtype)
+    if not (isinstance(dust_color, str) and dust_color == "grey"):
+        spectrum = spectrum * _dust_color_samples(xp, dtype, wavelength_um, dust_color)
     band = band_average(wavelength_um, spectrum, response)
     reference = band_average(wavelength_um, spectrum, reference_response)
     # one reference band for a stack of observing bands, or the reverse

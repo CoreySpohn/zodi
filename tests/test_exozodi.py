@@ -479,6 +479,100 @@ class TestBandColor:
         )
 
 
+class TestDustColor:
+    LAM = np.linspace(0.3, 2.5, 2201)
+    V = _top_hat(LAM, 0.5, 0.6)
+
+    @vv.case("exozodi-conventions", "code-verification", basis="exact-algebra")
+    def test_normalized_at_half_a_micron(self, xp):
+        """Fails if a curve is not 1 at 0.5 um or a branch of the law is swapped.
+
+        log10(1) is exactly zero, so both curves are exactly 1 at 0.5 um.
+        Away from it the law is 0.9 per decade below 0.5 um and 0.6 above;
+        the float32 lane rounds the ratio, the logarithm, the product and
+        the sum.
+        """
+        for kind in ("grey", "local_zodi"):
+            assert float(exozodi.dust_color(xp.asarray(0.5), kind)) == 1.0
+        lam = np.array([0.25, 0.5, 1.0, 2.0])
+        got = np.asarray(exozodi.dust_color(xp.asarray(lam), "local_zodi"))
+        slope = np.array([0.9, 0.6, 0.6, 0.6])
+        np.testing.assert_allclose(
+            got,
+            1.0 + slope * np.log10(lam / 0.5),
+            rtol=8 * np.finfo(got.dtype).eps,
+            atol=0,
+        )
+        grey = np.asarray(exozodi.dust_color(xp.asarray(lam)))
+        np.testing.assert_array_equal(grey, np.ones(4))
+
+    @vv.case("exozodi-conventions", "code-verification", basis="exact-algebra")
+    def test_grey_leaves_the_factor_unchanged(self, xp):
+        """Fails if the grey dust color changes a band color factor.
+
+        The grey keyword skips the product and a color of ones multiplies
+        every sample by exactly 1, so all three results are bitwise equal.
+        """
+        star = xp.asarray(1e3 * self.LAM**-2)
+        v, band = xp.asarray(self.V), xp.asarray(_top_hat(self.LAM, 1.4, 1.8))
+        base = np.asarray(exozodi.band_color_factor(self.LAM, star, band, v))
+        for color in ("grey", exozodi.dust_color(self.LAM), xp.ones(self.LAM.size)):
+            got = exozodi.band_color_factor(self.LAM, star, band, v, dust_color=color)
+            np.testing.assert_array_equal(np.asarray(got), base)
+
+    @vv.case(
+        "exozodi-conventions",
+        "code-verification",
+        srq="exozodi band color factor of a host spectrum",
+    )
+    @pytest.mark.parametrize("temperature_k", [5772.0, 3600.0])
+    def test_local_zodi_factor_separates_from_the_host_color(self, xp, temperature_k):
+        """Fails if the dust color enters one band mean only, or at the wrong band.
+
+        Across a 20 percent band the dust color is nearly linear in
+        wavelength, so the factor over the grey factor is the dust color at
+        the band center over that at the V center. Measured departure for
+        blackbody hosts: 0.07 to 0.18 percent at 5772 K and 0.10 to 0.32
+        percent at 3600 K for bands at 0.7, 1.0 and 1.6 um; the bound is
+        0.5 percent. A color applied to one band mean only is off by 2 to
+        27 percent. The named curve and its samples on the grid agree to
+        float32 rounding of two sums.
+        """
+        star = xp.asarray(exozodi.blackbody_spectral_radiance(self.LAM, temperature_k))
+        v = xp.asarray(self.V)
+        samples = xp.asarray(exozodi.dust_color(self.LAM, "local_zodi"))
+        for center in (0.7, 1.0, 1.6):
+            band = xp.asarray(_top_hat(self.LAM, 0.9 * center, 1.1 * center))
+            grey = np.asarray(exozodi.band_color_factor(self.LAM, star, band, v))
+            red = np.asarray(
+                exozodi.band_color_factor(
+                    self.LAM, star, band, v, dust_color="local_zodi"
+                )
+            )
+            expected = exozodi.dust_color(center, "local_zodi") / exozodi.dust_color(
+                0.55, "local_zodi"
+            )
+            np.testing.assert_allclose(red / grey, expected, rtol=5e-3, atol=0)
+            from_samples = exozodi.band_color_factor(
+                self.LAM, star, band, v, dust_color=samples
+            )
+            np.testing.assert_allclose(from_samples, red, rtol=1e-4, atol=0)
+
+    def test_local_zodi_rejects_wavelengths_outside_its_range(self):
+        """Fails if the reddening law is extrapolated or a bad name passes."""
+        for lam in (0.2, 2.6, np.array([0.5, 3.0])):
+            with pytest.raises(ValueError, match="is defined from"):
+                exozodi.dust_color(lam, "local_zodi")
+        lam = np.linspace(0.4, 3.0, 27)
+        with pytest.raises(ValueError, match="is defined from"):
+            exozodi.band_color_factor(
+                lam, lam**-2, lam > 1.0, lam < 0.6, dust_color="local_zodi"
+            )
+        with pytest.raises(ValueError, match="kind must be"):
+            exozodi.dust_color(0.5, "blue")
+        assert exozodi.dust_color(np.array([0.22, 2.5]), "local_zodi").shape == (2,)
+
+
 def test_backend_parity():
     """Check the geometry, magnitude chain, and grey spectrum against float64.
 
