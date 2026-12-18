@@ -46,6 +46,14 @@ to whatever spectral units and normalization the caller's star spectrum
 uses, rather than being magic numbers tied to one code's spectrum
 handling.
 
+Both flavors reach an observing band through the same step,
+:func:`band_color_factor`: the ratio of the response-weighted mean photon
+intensity of the dust spectrum in the observing band to that in the
+reference (V) band, on the caller's star spectrum and bandpass samples.
+The dust spectrum is the star spectrum itself for the stellar-color
+flavor and :func:`grey_scatter_intensity` for the scattered-plus-thermal
+flavor. This is the ``f_lambda`` that :func:`jez0` takes.
+
 Inclination handling follows the EXOSIMS convention: the latitudinal
 factor is evaluated at ``theta = 90 deg - inclination`` after folding the
 inclination into [0, 90] deg, with three published models available (see
@@ -66,6 +74,8 @@ __all__ = [
     "MAX_WAVELENGTH_UM",
     "MV_SUN",
     "T_DUST_K",
+    "band_average",
+    "band_color_factor",
     "blackbody_spectral_radiance",
     "exozodi_flux_ratio_band",
     "exozodi_flux_ratio_v",
@@ -402,6 +412,107 @@ def fit_grey_scatter_constants(
     return f_star, f_thermal
 
 
+def _grid_steps(xp, dtype, wavelength_um):
+    """Difference a host wavelength grid before staging it on device."""
+    if dtype is not None and array_namespace(wavelength_um) is array_namespace():
+        steps = np.diff(np.asarray(wavelength_um, dtype=np.float64))
+        return xp.asarray(steps, dtype=dtype)
+    lam = xp.asarray(wavelength_um)
+    return lam[1:] - lam[:-1]
+
+
+def _trapezoid(xp, samples, steps):
+    """Trapezoid rule along the last axis for precomputed grid steps."""
+    return 0.5 * xp.sum(steps * (samples[..., 1:] + samples[..., :-1]), axis=-1)
+
+
+def band_average(wavelength_um, values, response):
+    """Response-weighted mean of a spectrum over a bandpass.
+
+    ``integral(values * response dlam) / integral(response dlam)``, both by
+    the trapezoid rule on the caller's grid, so the result has the units of
+    ``values``. The pointwise product is integrated as sampled: a caller
+    who needs a finer quadrature resamples the spectrum and the response
+    first. This is the specific intensity that synphot-based codes form as
+    ``Observation(spectrum, bandpass).integrate() / bandpass.equivwidth()``
+    when the samples are taken on the observation's own wavelength set.
+
+    Args:
+        wavelength_um: Increasing wavelength grid in um, shape ``(n,)``.
+        values: Spectrum sampled on the grid, wavelength on the last axis;
+            leading axes are batch axes.
+        response: Bandpass response (throughput) on the same grid, in any
+            normalization, nonzero somewhere on the grid.
+
+    Returns:
+        Band mean of ``values``, without the wavelength axis.
+    """
+    _check_wavelength_um(wavelength_um)
+    xp, dtype = _working_namespace(wavelength_um, values, response)
+    steps = _grid_steps(xp, dtype, wavelength_um)
+    weight = xp.asarray(response, dtype=dtype)
+    weighted = xp.asarray(values, dtype=dtype) * weight
+    return _trapezoid(xp, weighted, steps) / _trapezoid(xp, weight, steps)
+
+
+def band_color_factor(
+    wavelength_um, intensity, response, reference_response, *, photon_units=True
+):
+    """Band color factor ``f_lambda`` of a dust spectrum relative to V.
+
+    The ratio of the band-mean intensity in the observing band to the
+    band-mean intensity in the reference band, each a
+    :func:`band_average` of the same spectrum. With ``photon_units`` the
+    means are photon rates per unit wavelength, which is the dialect of
+    :func:`jez0`: ``F0V * f_lambda`` is then the band's photon flux density
+    for a V-band value of ``F0V``. The two production flavors of the
+    grey-scatterer assumption differ only in the spectrum passed in:
+
+    - stellar color (scattered light only): ``intensity`` is the star's
+      spectral flux density. The result is the star's own color between
+      the two bands, and no calibration constant enters.
+    - scattered plus thermal: ``intensity`` is
+      :func:`grey_scatter_intensity` for that star, which adds the dust's
+      thermal emission. This is the EXOSIMS ``starColorFactor``.
+
+    The stellar-color factor and the magnitude rule of
+    :func:`exozodi_flux_ratio_band` describe the same spectrum in two
+    dialects. For magnitudes defined through the same two responses,
+
+        f_lambda = 10**(-0.4 (m_band - m_V)) * F0_band / F0_V
+
+    where ``F0`` is the band mean of the zero-magnitude spectrum in the
+    same units: the magnitude rule is relative to each band's own zero
+    point, and this factor is relative to the V-band value.
+
+    Args:
+        wavelength_um: Increasing wavelength grid in um covering both
+            bands, shape ``(n,)``.
+        intensity: Dust or star spectrum on the grid, per unit wavelength
+            in energy units (any normalization), wavelength on the last
+            axis.
+        response: Observing bandpass response on the grid.
+        reference_response: Reference (V) bandpass response on the grid.
+        photon_units: Weight the spectrum by wavelength so the means are
+            photon rates. Pass False for an energy-unit ratio, or for a
+            spectrum that is already in photon units.
+
+    Returns:
+        Dimensionless band color factor, 1 when the two responses are the
+        same.
+    """
+    _check_wavelength_um(wavelength_um)
+    xp, dtype = _working_namespace(
+        wavelength_um, intensity, response, reference_response
+    )
+    spectrum = xp.asarray(intensity, dtype=dtype)
+    if photon_units:
+        spectrum = spectrum * xp.asarray(wavelength_um, dtype=dtype)
+    return band_average(wavelength_um, spectrum, response) / band_average(
+        wavelength_um, spectrum, reference_response
+    )
+
+
 def jez0(
     f0v_ph_s_m2,
     mv_star,
@@ -425,9 +536,10 @@ def jez0(
             ph s-1 m-2 nm-1 (the caller's photometric system).
         mv_star: Absolute V magnitude of the star.
         l_star_lsun: Bolometric luminosity in solar units.
-        flambda: Band color scale factor (1 for V), computed by averaging
-            :func:`grey_scatter_intensity` over the observing and V bands,
-            or a stellar-color ratio for the scattered-only flavor.
+        flambda: Band color scale factor (1 for V) from
+            :func:`band_color_factor`, with :func:`grey_scatter_intensity`
+            as the spectrum for the scattered-plus-thermal flavor or the
+            star spectrum for the scattered-only flavor.
         bandwidth_nm: Bandpass equivalent width in nm.
         mag_1zodi: V surface brightness of one zodi in mag arcsec-2.
         mv_sun: Absolute V magnitude of the Sun.
