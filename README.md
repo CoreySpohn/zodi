@@ -28,7 +28,8 @@ zodi is experimental: its API may change between major versions.
   stellar-color scaling used by pyEDITH (`zodi.exozodi_flux_ratio_band`)
   and the scattered-plus-thermal spectrum model used by EXOSIMS, with its
   calibration as a closed-form least-squares fit
-  (`zodi.fit_grey_scatter_constants`).
+  (`zodi.fit_grey_scatter_constants`). Either flavor reaches a band from a
+  host spectrum and a bandpass through `zodi.band_color_factor`.
 - Unit conversions between the dialects in common use: magnitudes per
   square arcsecond, flux ratio per square arcsecond, spectral radiance,
   photon rates, and MJy per steradian (`zodi.units`).

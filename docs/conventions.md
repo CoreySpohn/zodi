@@ -193,6 +193,28 @@ $$
 i.e. the exozodi spectrum *is* the stellar spectrum, renormalized.
 `zodi.exozodi_flux_ratio_band` implements the full pyEDITH expression.
 
+From a host spectrum and a bandpass the same assumption is a ratio of
+response-weighted band means, `zodi.band_color_factor`, returned in the
+photon dialect that `zodi.jez0` and EXOSIMS `calc_JEZ0` take:
+
+$$
+f_\lambda^\mathrm{ph}
+  = \frac{\langle F_*^\mathrm{ph} \rangle_\lambda}
+         {\langle F_*^\mathrm{ph} \rangle_V}
+  = 10^{-0.4 (m_\lambda - m_V)}\,\frac{F_{0,\lambda}}{F_{0,V}},
+\qquad
+\langle X \rangle_b = \frac{\int X\,T_b\,d\lambda}{\int T_b\,d\lambda},
+$$
+
+where $F_*^\mathrm{ph}$ is the stellar photon flux density, $T_b$ the
+response of band $b$, and $F_{0,b}$ the band mean of the zero-magnitude
+photon spectrum. The magnitude form and the spectrum form are the same
+assumption in two dialects and differ by the zero-point ratio alone: a
+consumer of the magnitude form multiplies by the zero point of the
+observing band, a consumer of the photon form by the V zero point. For a
+Vega system and 20 percent bands the ratio $F_{0,\lambda}/F_{0,V}$ is
+0.32 at 1000 nm and 0.10 at 1600 nm.
+
 **Scattered-plus-thermal flavor** (EXOSIMS): model the spectrum as
 
 $$
@@ -206,8 +228,62 @@ dust temperature, the scattered term is truncated beyond 10 um, and
 the two constants are calibrated by fitting the *local* zodi
 wavelength dependence (Table 19) with the Sun as $F_*$. Then
 $f_\lambda$ is the ratio of throughput-weighted bandpass averages
-between the observing band and V
-(evaluate `zodi.grey_scatter_intensity` and average over each bandpass).
+between the observing band and V: `zodi.band_color_factor` applied to
+`zodi.grey_scatter_intensity`.
+
+```python
+import numpy as np
+
+import zodi
+from zodi import tables
+
+# constants: Table 19 fitted with a 5772 K blackbody as the solar proxy
+table_um = tables.TABLE19_WAVELENGTH_UM
+f_star, f_thermal = zodi.fit_grey_scatter_constants(
+    table_um,
+    zodi.blackbody_spectral_radiance(table_um, 5772.0),
+    tables.TABLE19_RADIANCE_W_M2_SR_UM,
+)
+
+# the caller's host spectrum and bandpasses on one wavelength grid
+lam_um = np.linspace(0.4, 1.9, 1501)
+star = zodi.blackbody_spectral_radiance(lam_um, 4900.0)
+v_band = ((lam_um >= 0.5) & (lam_um <= 0.6)).astype(float)
+h_band = ((lam_um >= 1.44) & (lam_um <= 1.76)).astype(float)
+
+stellar_color = zodi.band_color_factor(lam_um, star, h_band, v_band)
+dust = zodi.grey_scatter_intensity(lam_um, star, f_star, f_thermal)
+scattered_plus_thermal = zodi.band_color_factor(lam_um, dust, h_band, v_band)
+assert abs(scattered_plus_thermal / stellar_color - 1.0) < 1e-6
+```
+
+Spectra and bandpasses are the caller's: `zodi` bundles neither. Both
+band means are trapezoid sums on the caller's wavelength grid, so the grid
+must resolve the spectrum and both responses.
+
+Three properties of the model follow from its form.
+
+- Below about 2 um the thermal term is negligible (below 1e-6 of the
+  scattered term at 1.6 um and 1e-5 at 2 um for a solar twin), so the two
+  flavors give the same factor and neither constant matters.
+- The scattered term scales with the star spectrum and the thermal term
+  does not, so beyond a few microns the factor depends on the
+  normalization of the star spectrum relative to the one the constants
+  were fitted with. EXOSIMS passes the template normalized to the star's
+  apparent V magnitude.
+- The stellar-color flavor has no scattering cutoff; the scattered term of
+  this flavor ends at 10 um.
+
+EXOSIMS `starColorFactor` integrates the dust spectrum on the merged
+wavelength set of the spectrum and the bandpass, and divides by the
+bandpass equivalent width integrated on the bandpass's own set. For a box
+bandpass sampled as a step, a spectrum node at a band edge removes up to
+one edge sample of the integrand from the first integral only, so its
+value differs from a single-grid ratio by up to about one sample over the
+width (1e-3 for a 20 percent band at 500 nm sampled every 0.1 nm).
+`zodi.band_average` on EXOSIMS's own wavelength sets, with that ratio of
+response integrals applied, reproduces `starColorFactor` to 1e-12
+(`tests/seams/test_exosims_color_host.py`).
 
 For `blackbody_spectral_radiance`, the float32 CPU check covers a 31 by 13
 log-spaced grid from 0.3 to 30 um and 100 to 6000 K. All 375 values in the
