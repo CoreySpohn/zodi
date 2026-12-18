@@ -157,9 +157,12 @@ none; smooth or band-average a line-resolved spectrum first). In photon
 units the ratio gains $\lambda/\lambda_\mathrm{ref}$, as for
 `color_correction`.
 
-Prefer the analytic form between 1.2 and 2.2 um, where Table 19 has no
-tabulated point and the log-log reading between its two neighbors falls
-faster than the physical form (see the evidence page for the size). Its
+The analytic form is the better reading for colors between about 1.0 and
+1.6 um: Table 19 has no tabulated point between 1.2 and 2.2 um, and the
+log-log reading between those two neighbors falls faster than the physical
+form just past 1.2 um. Toward 2.2 um, where Table 19 has a tabulated point
+again, the table reading is the closer one (see the evidence page for the
+sizes). Its
 limits: Leinert states Eq. 22 for 220 nm to 2.5 um, and the code clamps
 the factor outside that range; the paper itself notes the factor is least
 certain in the ultraviolet and beyond 1 um, where it is partly an

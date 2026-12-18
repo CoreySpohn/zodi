@@ -37,7 +37,12 @@ between F115W and F150W. The analytic form (`zodi.solar_color_correction`)
 recovers the shape: with a smoothed CALSPEC solar spectrum at 90 deg
 elongation, the $F_\lambda$ color $I(1.537\,\mu\mathrm{m})/I(1.055\,\mu\mathrm{m})$
 is 0.4005 for the Table 19 reading, 0.4566 for the analytic form, and 0.4619
-for the ZodiSURF model fitted to Hubble. These comparisons are
+for the ZodiSURF model fitted to Hubble. The gain does not extend to 2 um:
+with all three spectra set equal at 0.55 um, the analytic form is 4 to 5
+percent below ZodiSURF from 1.0 to 1.5 um (the Table 19 reading runs from 5
+percent above to 9 percent below over the same range), and 13 to 16 percent
+below at 2.0 to 2.2 um, where the Table 19 reading is within 5 percent.
+ZodiSURF states a tested range of 0.3 to 1.6 um. These comparisons are
 calibration-type context, not validation, and are the two readings
 described in conventions section 2.6.
 
