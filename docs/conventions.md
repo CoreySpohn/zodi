@@ -308,7 +308,95 @@ Table 19 to a few percent through the optical and reproduces the known
 worst region near 3.5 um (the crossover between scattered and thermal
 components) seen in the EXOSIMS documentation figure.
 
-### 3.3 The latitudinal factor
+### 3.3 The color of the dust
+
+Both flavors of section 3.2 take the dust to be grey. The zodiacal light
+of the Solar System is redder than the Sun, so grey is an assumption
+about the dust and not a property of the chain. `zodi.dust_color` states
+the assumption as a factor $\rho(\lambda)$, normalized to 1 at 0.5 um,
+that multiplies the star spectrum inside both band means of
+`zodi.band_color_factor`:
+
+$$
+f_\lambda^\mathrm{ph}
+  = \frac{\langle \rho\, F_*^\mathrm{ph} \rangle_\lambda}
+         {\langle \rho\, F_*^\mathrm{ph} \rangle_V}.
+$$
+
+Because $\rho$ is a ratio of two spectra at one wavelength, it is the
+same in power and photon units. Two curves are named, and a caller can
+pass samples of any other curve on the wavelength grid:
+
+- `"grey"` (the default): $\rho = 1$. The exozodi has the color of its
+  star, and every value of section 3.2 is unchanged.
+- `"local_zodi"`: the reddening of the zodiacal light relative to the Sun
+  at elongations of 90 deg and beyond (Leinert et al. 1998, Eq. 22),
+
+$$
+\rho(\lambda) =
+\begin{cases}
+  1 + 0.9 \log_{10}(\lambda / 0.5\,\mu\mathrm{m}), &
+    0.22 \le \lambda \le 0.5\,\mu\mathrm{m}, \\
+  1 + 0.6 \log_{10}(\lambda / 0.5\,\mu\mathrm{m}), &
+    0.5 \le \lambda \le 2.5\,\mu\mathrm{m}.
+\end{cases}
+$$
+
+  Wavelengths outside 0.22 to 2.5 um raise an error.
+
+Whether the dust of another star has the color of the local zodiacal
+cloud is a convention and not a measurement. The table gives the size of
+the choice: the band color factor with `"local_zodi"` over the grey
+factor, for 20 percent bands relative to a V band from 0.5 to 0.6 um.
+
+| Band center (um) | `"local_zodi"` over grey | Uncertainty (judgment) |
+|---|---|---|
+| 0.7 | +6 percent | 5 points |
+| 1.0 | +15 percent | 8 points |
+| 1.2 | +20 percent | 10 points |
+| 1.6 | +27 percent | 10 points |
+| 2.0 | +33 percent | 15 points |
+
+- If the dust has the color of the local zodiacal cloud, the exozodi at
+  1.0 um is about 15 percent brighter than the grey value.
+- The values are for a 5772 K blackbody host; a 3600 K blackbody changes
+  them by at most 0.2 points.
+- The uncertainty column is a judgment and not a fit. It covers the
+  spread between the closed-form law and interpolations of the Table 19
+  wavelength dependence divided by a solar spectrum, and a change of the
+  color with viewing geometry.
+- At 0.4 um the law gives about -11 percent. The value from Table 19
+  there depends strongly on the solar spectrum it is divided by (-6
+  percent with a 5772 K blackbody, which is brighter than the Sun at
+  0.4 um). The sign is undetermined there; grey is the choice for bands
+  below 0.5 um.
+
+For smooth bands the factor separates into the grey factor of the star
+and one number for the dust,
+$f_\lambda \approx f_\lambda^\mathrm{grey}\,\rho(\lambda_c)/\rho(\lambda_V)$
+with $\lambda_c$ and $\lambda_V$ the band centers, to 0.4 percent for the
+bands of the table on both hosts. A consumer that caches the grey factor
+for each star and mode can therefore apply the dust color as one scalar
+for each mode. Across steep spectral edges the dust color belongs inside
+the band mean.
+
+```python
+import numpy as np
+
+import zodi
+
+lam_um = np.linspace(0.4, 1.9, 1501)
+star = zodi.blackbody_spectral_radiance(lam_um, 4900.0)
+v_band = ((lam_um >= 0.5) & (lam_um <= 0.6)).astype(float)
+h_band = ((lam_um >= 1.44) & (lam_um <= 1.76)).astype(float)
+
+grey = zodi.band_color_factor(lam_um, star, h_band, v_band)
+red = zodi.band_color_factor(lam_um, star, h_band, v_band, dust_color="local_zodi")
+scalar = zodi.dust_color(1.6, "local_zodi") / zodi.dust_color(0.55, "local_zodi")
+assert abs(red / grey / scalar - 1.0) < 5e-3
+```
+
+### 3.4 The latitudinal factor
 
 `zodi.latitudinal_factor` implements the three published models
 compared in the EXOSIMS documentation, with their differing
@@ -331,6 +419,30 @@ For exozodi the model angle comes from the orbital inclination via
 `zodi.theta_from_inclination` ($\theta = 90^\circ - I$ after folding
 $I$ into $[0^\circ, 90^\circ]$), matching `EXOSIMS.calc_fbeta`
 (verified on a 0-180 deg grid).
+
+The factor is 1 at the viewing geometry where one zodi has its reference
+surface brightness, and the `reference` keyword names that geometry:
+
+- `"plane"` (the default, and the normalization of `EXOSIMS.calc_fbeta`):
+  the published normalization of each model, in the plane of the disk
+  (1.02 there for `"stark2014"`).
+- `"face_on"`: the factor divided by its value at $\theta = 90^\circ$.
+- `"isotropic"`: the factor divided by its mean over randomly oriented
+  disks (uniform $\cos I$),
+  $\int_0^{90^\circ} f(\theta) \cos\theta\, d\theta$.
+
+| Model | Face-on value $f(90^\circ)$ | Isotropic mean |
+|---|---|---|
+| `"leinert"` (135 deg) | 0.430 | 0.664 |
+| `"lindler2006"` | 0.407 | 0.629 |
+| `"stark2014"` | 0.423 | 0.656 |
+
+Both constants are in units of the plane-normalized factor. If the 22 mag
+arcsec$^{-2}$ of one zodi is the in-plane value, the same disk seen face
+on is 22.92 to 22.98 mag arcsec$^{-2}$. If it is the mean over
+orientations, every surface brightness is 1.51 to 1.59 times the
+plane-referenced value. Which geometry the reference surface brightness
+refers to is a convention that the consumer states.
 
 ## 4. Dialect table
 
@@ -371,7 +483,7 @@ implements the corrected form and says so.
 
 ## References
 
-- Leinert, C., et al. 1998, A&AS 127, 1 (Tables 17 and 19)
+- Leinert, C., et al. 1998, A&AS 127, 1 (Tables 17 and 19, Eq. 22)
 - Stark, C. C., et al. 2014, ApJ 795, 122 (Appendices B and C)
 - Savransky, D., Kasdin, N. J., Cady, E. 2010, PASP 122, 401 (eq. 16)
 - Kelsall, T., et al. 1998, ApJ 508, 44 (via zodipy, for validation)
