@@ -412,18 +412,22 @@ def fit_grey_scatter_constants(
     return f_star, f_thermal
 
 
-def _grid_steps(xp, dtype, wavelength_um):
-    """Difference a host wavelength grid before staging it on device."""
+def _trapezoid_weights(xp, dtype, wavelength_um):
+    """Trapezoid node weights of a grid, differenced on the host when possible.
+
+    The trapezoid rule on samples ``y`` is ``sum(weights * y)``: each node
+    carries half the width of the interval on either side of it.
+    """
     if dtype is not None and array_namespace(wavelength_um) is array_namespace():
         steps = np.diff(np.asarray(wavelength_um, dtype=np.float64))
-        return xp.asarray(steps, dtype=dtype)
+        nodes = np.zeros(steps.size + 1)
+        nodes[:-1] += steps
+        nodes[1:] += steps
+        return xp.asarray(0.5 * nodes, dtype=dtype)
     lam = xp.asarray(wavelength_um)
-    return lam[1:] - lam[:-1]
-
-
-def _trapezoid(xp, samples, steps):
-    """Trapezoid rule along the last axis for precomputed grid steps."""
-    return 0.5 * xp.sum(steps * (samples[..., 1:] + samples[..., :-1]), axis=-1)
+    steps = lam[1:] - lam[:-1]
+    zero = xp.zeros_like(lam[:1])
+    return 0.5 * (xp.concat([steps, zero]) + xp.concat([zero, steps]))
 
 
 def band_average(wavelength_um, values, response):
@@ -437,22 +441,30 @@ def band_average(wavelength_um, values, response):
     ``Observation(spectrum, bandpass).integrate() / bandpass.equivwidth()``
     when the samples are taken on the observation's own wavelength set.
 
+    The trapezoid weights are folded into the response, so the mean is one
+    matrix product of the spectra with the normalized band weights: a
+    stack of ``m`` responses is applied to every spectrum at once.
+
     Args:
         wavelength_um: Increasing wavelength grid in um, shape ``(n,)``.
         values: Spectrum sampled on the grid, wavelength on the last axis;
             leading axes are batch axes.
         response: Bandpass response (throughput) on the same grid, in any
-            normalization, nonzero somewhere on the grid.
+            normalization, nonzero somewhere on the grid. Shape ``(n,)``
+            for one band or ``(m, n)`` for a stack of ``m`` bands.
 
     Returns:
-        Band mean of ``values``, without the wavelength axis.
+        Band mean of ``values``, without the wavelength axis. A stack of
+        responses adds a trailing band axis: spectra of shape ``(..., n)``
+        and responses of shape ``(m, n)`` give ``(..., m)``.
     """
     _check_wavelength_um(wavelength_um)
     xp, dtype = _working_namespace(wavelength_um, values, response)
-    steps = _grid_steps(xp, dtype, wavelength_um)
-    weight = xp.asarray(response, dtype=dtype)
-    weighted = xp.asarray(values, dtype=dtype) * weight
-    return _trapezoid(xp, weighted, steps) / _trapezoid(xp, weight, steps)
+    weight = xp.asarray(response, dtype=dtype) * _trapezoid_weights(
+        xp, dtype, wavelength_um
+    )
+    total = xp.tensordot(xp.asarray(values, dtype=dtype), weight, axes=((-1,), (-1,)))
+    return total / xp.sum(weight, axis=-1)
 
 
 def band_color_factor(
@@ -491,15 +503,18 @@ def band_color_factor(
         intensity: Dust or star spectrum on the grid, per unit wavelength
             in energy units (any normalization), wavelength on the last
             axis.
-        response: Observing bandpass response on the grid.
-        reference_response: Reference (V) bandpass response on the grid.
+        response: Observing bandpass response on the grid, shape ``(n,)``
+            or ``(m, n)`` for a stack of bands.
+        reference_response: Reference (V) bandpass response on the grid,
+            shape ``(n,)`` or ``(m, n)``. Two stacks pair band by band.
         photon_units: Weight the spectrum by wavelength so the means are
             photon rates. Pass False for an energy-unit ratio, or for a
             spectrum that is already in photon units.
 
     Returns:
         Dimensionless band color factor, 1 when the two responses are the
-        same.
+        same. A stack of responses adds a trailing band axis, as in
+        :func:`band_average`.
     """
     _check_wavelength_um(wavelength_um)
     xp, dtype = _working_namespace(
@@ -508,9 +523,14 @@ def band_color_factor(
     spectrum = xp.asarray(intensity, dtype=dtype)
     if photon_units:
         spectrum = spectrum * xp.asarray(wavelength_um, dtype=dtype)
-    return band_average(wavelength_um, spectrum, response) / band_average(
-        wavelength_um, spectrum, reference_response
-    )
+    band = band_average(wavelength_um, spectrum, response)
+    reference = band_average(wavelength_um, spectrum, reference_response)
+    # one reference band for a stack of observing bands, or the reverse
+    if np.ndim(response) > np.ndim(reference_response):
+        reference = reference[..., None]
+    elif np.ndim(reference_response) > np.ndim(response):
+        band = band[..., None]
+    return band / reference
 
 
 def jez0(

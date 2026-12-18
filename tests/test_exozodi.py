@@ -423,6 +423,40 @@ class TestBandColor:
             atol=0,
         )
 
+    @vv.case("exozodi-conventions", "code-verification", basis="floating-point")
+    def test_stack_of_responses_matches_one_band_at_a_time(self, xp):
+        """Fails if a stack of responses mixes bands or loses the band axis.
+
+        Spectra of shape (3, n) against responses of shape (2, n) give
+        (3, 2), and each column is the single-response result: the same
+        sums of products in another order, one rounding per product and per
+        term of two sums of 61 terms.
+        """
+        ramp = np.linspace(0.0, 1.0, self.LAM.size)
+        spectra = xp.asarray(np.stack([1.0 + ramp, 2.0 - ramp, 1.0 + ramp**2]))
+        bands = np.stack([self.BAND, 0.2 + ramp])
+        v = xp.asarray(self.V)
+        mean = np.asarray(exozodi.band_average(self.LAM, spectra, xp.asarray(bands)))
+        factor = np.asarray(
+            exozodi.band_color_factor(self.LAM, spectra, xp.asarray(bands), v)
+        )
+        assert mean.shape == factor.shape == (3, 2)
+        tolerance = 4 * 61 * np.finfo(mean.dtype).eps
+        for k, band in enumerate(bands):
+            one = xp.asarray(band)
+            np.testing.assert_allclose(
+                mean[:, k],
+                exozodi.band_average(self.LAM, spectra, one),
+                rtol=tolerance,
+                atol=0,
+            )
+            np.testing.assert_allclose(
+                factor[:, k],
+                exozodi.band_color_factor(self.LAM, spectra, one, v),
+                rtol=2 * tolerance,
+                atol=0,
+            )
+
     @pytest.mark.float64_only(reason="finite differences at eps=1e-4")
     def test_gradients_through_spectrum_and_response(self):
         """Fails if a derivative through either band mean is wrong or stopped."""
