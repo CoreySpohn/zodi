@@ -165,8 +165,7 @@ flat profile.
 
 `zodi.exozodi_flux_ratio_v` is the general-radius chain without
 $f_\lambda f(\theta)$ and without $F_0$. `zodi.jez0` is the EEID value
-in the observing band and matches EXOSIMS `calc_JEZ0` (verified exact
-against the prototype). `zodi.scale_jez` carries it to radius $r$:
+in the observing band. `zodi.scale_jez` carries it to radius $r$:
 
 $$
 J_\mathrm{EZ}(r, n_\mathrm{EZ}, \theta)
@@ -174,6 +173,12 @@ J_\mathrm{EZ}(r, n_\mathrm{EZ}, \theta)
     \left(\frac{\mathrm{EEID}}{r}\right)^2
   = J_\mathrm{EZ,0}\; \frac{n_\mathrm{EZ}\, f(\theta)\, L_*}{r^2}.
 $$
+
+EXOSIMS (version 3.6.6 and later) stores the reference value at 1 AU
+instead: its `calc_JEZ0` carries no $1/L_*$ and equals `zodi.jez0` times
+$L_*$, and `SimulatedUniverse.scale_JEZ` multiplies by
+$n_\mathrm{EZ} f(\theta) / r^2$. The scaled intensities of the two codes
+are the same (verified exact at 1 AU against the prototype).
 
 ### 3.2 The grey-scatterer band correction
 
@@ -344,19 +349,18 @@ Documented divergences found while pinning the conventions. Where a
 divergence is an error rather than a convention, the library
 implements the corrected form and says so.
 
-1. **Luminosity normalization of the exozodi (resolved).** The EXOSIMS
-   Fundamental Concepts documentation starts from Eq. C4, rescales the
-   solar term by $(1\ \mathrm{AU}/r)^2$, and keeps C4's $1/L_*$, giving
-   $1/(L_* r^2)$. That rescales from 1 AU a value that lives at the
-   EEID, so the luminosity is counted twice: at $r = \sqrt{L_*}$ the
-   documented form gives $1/L_*^2$ instead of C4's $1/L_*$. In code,
-   `calc_JEZ0` (which divides by $L$) is correct as the EEID value, and
-   `SimulatedUniverse.scale_JEZ` omits the factor $L_*$; EXOSIMS values
-   from `scale_JEZ` equal `zodi.scale_jez` divided by $L_*$. The
-   pyEDITH expression carries no $1/L_*$ and no $r$, which equals the
-   correct surface brightness at $r = 1$ AU; applied at the EEID it
-   lacks C4's $1/L_*$. Whether pyEDITH intends the EEID is for its
-   maintainers to confirm.
+1. **Where the luminosity of the exozodi is carried.** Eq. C4 is the
+   value at the EEID and carries $1/L_*$. This library stores that value
+   (`zodi.jez0`) and multiplies by $L_*/r^2$ (`zodi.scale_jez`). EXOSIMS
+   (version 3.6.6 and later) stores the value at 1 AU (`calc_JEZ0`,
+   without the $1/L_*$) and multiplies by $1/r^2$
+   (`SimulatedUniverse.scale_JEZ`). The reference values differ by the
+   factor $L_*$ and the scaled intensities are the same, so a cached
+   reference value must be read with its own code's scaling. The pyEDITH
+   expression carries no $1/L_*$ and no $r$, which is the surface
+   brightness at $r = 1$ AU; at the EEID the value is smaller by
+   $1/L_*$. Which radius pyEDITH intends is for its maintainers to
+   confirm.
 2. **Table 19 interpolation order** (section 2.3): quadratic spline
    (EXOSIMS) versus log-log linear (this library, skyscapes) is a 4.6
    percent difference at 550 nm.

@@ -21,9 +21,15 @@ with ``r`` in AU, ``L`` in solar luminosities, and ``MV_sun = 4.83``.
 The stellar V-band luminosity enters through the magnitude term; the
 bolometric luminosity only sets where the EEID lies. (For a radial
 profile ``tau ~ r**-gamma`` the exponent becomes ``2 + gamma``; this
-module adopts the flat profile.) Rescaling from 1 AU while also keeping
-the ``1/L`` of Eq. C4, as in the EXOSIMS Fundamental Concepts
-documentation, counts the luminosity twice.
+module adopts the flat profile.)
+
+The chain can store its reference value at either radius. This module
+stores the value at the EEID (:func:`jez0`, with the ``1/L`` of Eq. C4)
+and :func:`scale_jez` multiplies by ``L / r**2``. EXOSIMS (version 3.6.6
+and later) stores the value at 1 AU (``calc_JEZ0``, without the ``1/L``)
+and ``SimulatedUniverse.scale_JEZ`` multiplies by ``1 / r**2``. The two
+reference values differ by the factor ``L`` and the scaled intensities
+are the same.
 
 The band correction ``f_lambda`` rests on one physical assumption: the
 dust is a GREY SCATTERER, so the scattered component of the exozodi
@@ -654,14 +660,19 @@ def jez0(
     mag_1zodi=MAG_1ZODI_V_ARCSEC2,
     mv_sun=MV_SUN,
 ):
-    """Reference exozodi intensity at the EEID for 1 zodi (EXOSIMS ``calc_JEZ0``).
+    """Reference exozodi intensity at the EEID for 1 zodi.
 
     ``JEZ0 = F0V * 10**(-0.4 (MV - MV_sun)) * 10**(-0.4 x) * f_lambda
     * bandwidth / L`` in ph s-1 m-2 arcsec-2 when ``F0V`` is in
     ph s-1 m-2 nm-1 and the bandwidth in nm. This is Stark et al. (2014)
     Eq. C4 in the observing band, i.e. the value at the EEID
-    (``sqrt(L)`` AU), not at 1 AU. It matches EXOSIMS ``calc_JEZ0``
-    numerically. Scale to an epoch with :func:`scale_jez`.
+    (``sqrt(L)`` AU), not at 1 AU. Scale to an epoch with
+    :func:`scale_jez`.
+
+    EXOSIMS ``calc_JEZ0`` (version 3.6.6 and later) is the same chain
+    evaluated at 1 AU, without the division by ``L``: this function's
+    value equals the EXOSIMS value divided by ``L``, and the scaled
+    intensities agree (see :func:`scale_jez`).
 
     Args:
         f0v_ph_s_m2: V-band zero-magnitude flux density in
@@ -709,9 +720,12 @@ def scale_jez(jez0_value, nzodi, r_au, fbeta, l_star_lsun):
     the result depends on the star only through its V-band luminosity and
     color.
 
-    EXOSIMS ``SimulatedUniverse.scale_JEZ`` applies ``n_EZ / r**2`` to the
-    same ``JEZ0`` without the factor ``L``, which counts the luminosity
-    twice; its values equal this function's divided by ``L``.
+    EXOSIMS (version 3.6.6 and later) carries the luminosity in the other
+    place: its ``calc_JEZ0`` is the value at 1 AU, without the ``1/L``,
+    and ``SimulatedUniverse.scale_JEZ`` applies ``n_EZ * f(theta) / r**2``
+    to it. The two reference values differ by the factor ``L``, and for
+    the same inputs ``scale_jez(jez0(...), ...)`` equals the EXOSIMS
+    scaled intensity.
 
     Args:
         jez0_value: Reference intensity at the EEID from :func:`jez0`.
