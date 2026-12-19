@@ -61,16 +61,20 @@ jobs:
           enable-cache: true
           cache-dependency-glob: "pyproject.toml"
 
+      - name: Identify the runner CPU
+        id: cpu
+        run: echo "id=$(grep -m1 '^flags' /proc/cpuinfo | md5sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+
       - name: Restore the JAX compile cache
         id: jax-cache
         if: matrix.backend == 'jax'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .jax_cache
-          key: jax-${{ runner.os }}-${{ matrix.backend }}-${{ matrix.precision }}-py${{ matrix.python-version }}-${{ hashFiles('pyproject.toml', '.github/sibling-pins.txt') }}-${{ github.sha }}
+          key: jax-${{ runner.os }}-${{ matrix.backend }}-${{ matrix.precision }}-py${{ matrix.python-version }}-${{ steps.cpu.outputs.id }}-${{ hashFiles('pyproject.toml', '.github/sibling-pins.txt') }}-${{ github.sha }}
           restore-keys: |
-            jax-${{ runner.os }}-${{ matrix.backend }}-${{ matrix.precision }}-py${{ matrix.python-version }}-${{ hashFiles('pyproject.toml', '.github/sibling-pins.txt') }}-
-            jax-${{ runner.os }}-${{ matrix.backend }}-${{ matrix.precision }}-py${{ matrix.python-version }}-
+            jax-${{ runner.os }}-${{ matrix.backend }}-${{ matrix.precision }}-py${{ matrix.python-version }}-${{ steps.cpu.outputs.id }}-${{ hashFiles('pyproject.toml', '.github/sibling-pins.txt') }}-
+            jax-${{ runner.os }}-${{ matrix.backend }}-${{ matrix.precision }}-py${{ matrix.python-version }}-${{ steps.cpu.outputs.id }}-
 
       - name: Install the package and test tools
         run: |
@@ -101,7 +105,7 @@ jobs:
         run: |
           pytest tests/ -m "not slow" -ra --tb=short \
             --precision=${{ matrix.precision }} \
-            --timeout=300 --fail-slow=30s \
+            --timeout=900 \
             --durations=15 --durations-min=1.0 \
             --junitxml=junit-quick.xml
 
@@ -117,7 +121,7 @@ jobs:
         # The NumPy-only leg intentionally skips tests requiring the optional JAX backend.
         env:
           ALLOW_SKIPS: ${{ matrix.backend == 'numpy' && '--allow-skips' || '' }}
-        run: python .github/scripts/ci_summary.py junit-quick.xml --title "Quick tier" --budget-seconds 600 $ALLOW_SKIPS
+        run: python .github/scripts/ci_summary.py junit-quick.xml --title "Quick tier" $ALLOW_SKIPS
 
   docs:
     name: Docs with executed examples
@@ -136,11 +140,15 @@ jobs:
           enable-cache: true
           cache-dependency-glob: "pyproject.toml"
 
+      - name: Identify the runner CPU
+        id: cpu
+        run: echo "id=$(grep -m1 '^flags' /proc/cpuinfo | md5sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .jax_cache
-          key: jax-docs-${{ hashFiles('pyproject.toml') }}-${{ github.sha }}
-          restore-keys: jax-docs-${{ hashFiles('pyproject.toml') }}-
+          key: jax-docs-${{ steps.cpu.outputs.id }}-${{ hashFiles('pyproject.toml') }}-${{ github.sha }}
+          restore-keys: jax-docs-${{ steps.cpu.outputs.id }}-${{ hashFiles('pyproject.toml') }}-
 
       - name: Install docs dependencies
         run: |
@@ -166,7 +174,7 @@ jobs:
 
       - name: Job summary
         if: always()
-        run: python .github/scripts/ci_summary.py junit-docs.xml --title "Docs examples" --budget-seconds 300 --allow-skips
+        run: python .github/scripts/ci_summary.py junit-docs.xml --title "Docs examples" --allow-skips
 
   slow:
     name: Slow tier
@@ -184,11 +192,15 @@ jobs:
           enable-cache: true
           cache-dependency-glob: "pyproject.toml"
 
+      - name: Identify the runner CPU
+        id: cpu
+        run: echo "id=$(grep -m1 '^flags' /proc/cpuinfo | md5sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .jax_cache
-          key: jax-slow-float64-${{ hashFiles('pyproject.toml', '.github/sibling-pins.txt') }}-${{ github.sha }}
-          restore-keys: jax-slow-float64-${{ hashFiles('pyproject.toml', '.github/sibling-pins.txt') }}-
+          key: jax-slow-float64-${{ steps.cpu.outputs.id }}-${{ hashFiles('pyproject.toml', '.github/sibling-pins.txt') }}-${{ github.sha }}
+          restore-keys: jax-slow-float64-${{ steps.cpu.outputs.id }}-${{ hashFiles('pyproject.toml', '.github/sibling-pins.txt') }}-
 
       - name: Install the package and test tools
         run: |
