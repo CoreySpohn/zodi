@@ -63,7 +63,13 @@ jobs:
 
       - name: Identify the runner CPU
         id: cpu
-        run: echo "id=$(grep -m1 '^flags' /proc/cpuinfo | md5sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then
+            id=$(sysctl -n machdep.cpu.brand_string | md5 -q | cut -c1-12)
+          else
+            id=$(grep -m1 '^flags' /proc/cpuinfo | md5sum | cut -c1-12)
+          fi
+          echo "id=$id" >> "$GITHUB_OUTPUT"
 
       - name: Restore the JAX compile cache
         id: jax-cache
