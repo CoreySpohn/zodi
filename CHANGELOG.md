@@ -1,5 +1,29 @@
 # Changelog
 
+## [4.0.0](https://github.com/CoreySpohn/zodi/compare/v3.0.0...v4.0.0) (2026-12-22)
+
+
+### ⚠ BREAKING CHANGES
+
+* AYO_DEFAULT_ZODI_MAG_V is 23.0 instead of 22.0, so ayo_default_ab_mag without mag_v returns values 1 mag fainter (a factor of 2.5 in flux). 23 is the median target brightness of Stark et al. (2014) and 22 is the value at the (90 deg, 0 deg) reference geometry. Pass mag_v=22.0 to keep the previous result.
+
+### Features
+
+* set the default local zodi to 23 AB mag per square arcsecond at 550 nm ([75b087d](https://github.com/CoreySpohn/zodi/commit/75b087df7c58459c6ee451069f3793cc789e66ec))
+* **zodi:** accept a stack of responses in band_average ([b390f6e](https://github.com/CoreySpohn/zodi/commit/b390f6e7f0c17d0c9e1c8fdd4e6d8ad1ae43a09d))
+* **zodi:** add a reference geometry to latitudinal_factor ([f3746a1](https://github.com/CoreySpohn/zodi/commit/f3746a15ea13266d9ad5a95c5341919dc32e673d))
+* **zodi:** add analytic Leinert Eq. 14 and Eq. 22 zodiacal color functions ([1d3066f](https://github.com/CoreySpohn/zodi/commit/1d3066ff47a351dfdd1491d8d06a204eae859883))
+* **zodi:** add band_average and band_color_factor for the exozodi band color ([cc0835d](https://github.com/CoreySpohn/zodi/commit/cc0835dbe2e583ce15fc58ea06f17eaf99e6b381))
+* **zodi:** add dust_color and the local zodi reddening option ([5a13418](https://github.com/CoreySpohn/zodi/commit/5a13418d538a391b38bc838bba0594a1b4115349))
+* **zodi:** add quadratic and cubic Table 19 interpolation modes ([1d9f3fe](https://github.com/CoreySpohn/zodi/commit/1d9f3fe8708c6ed88009fd0cc3211c30b1776315))
+
+
+### Bug Fixes
+
+* **zodi:** compare the exozodi reference value at 1 AU in the EXOSIMS script ([d98af62](https://github.com/CoreySpohn/zodi/commit/d98af628678de92b0498444c4473c3623146ddb1))
+* **zodi:** keep the longitude fold in the caller's precision ([e899571](https://github.com/CoreySpohn/zodi/commit/e899571727696e5e44bf2fc6cd292cf74a18bf9b))
+* **zodi:** wrap longitude differences in position lookups ([1b790ec](https://github.com/CoreySpohn/zodi/commit/1b790ec13d91ca7102bff232e472c86247be56c9))
+
 ## [3.0.0](https://github.com/CoreySpohn/zodi/compare/v2.0.0...v3.0.0) (2026-11-28)
 
 
