@@ -1,28 +1,31 @@
 """Local zodiacal light surface brightness from the Leinert (1998) tables.
 
-The model is the one shared by the exoplanet yield and exposure-time codes
-(following Stark et al. 2014 and the EXOSIMS implementation): the Table 17
-position dependence evaluated at 500 nm, times the Table 19 wavelength
-dependence expressed as a color ratio,
+The model is the one of ``EXOSIMS.ZodiacalLight.Stark``: the Table 17
+position dependence at 500 nm, times the Table 19 wavelength dependence
+expressed as a color ratio,
 
     I(dlon, beta, lam) = I_17(dlon, beta) * I_19(lam) / I_19(500 nm).
 
 Because Table 19 is tabulated at the (90 deg, 0 deg) reference geometry
 where Table 17 reads 259e-8 W m-2 sr-1 um-1 and Table 19 itself reads
 2.6e-6 at 0.5 um, the two tables print one value to three and to two
-figures, 0.4 percent apart. Codes differ in which table they treat as absolute:
-the form above anchors on Table 17 (``anchor="table17"``, the EXOSIMS
+figures, 0.4 percent apart. Codes differ in which table they treat as
+absolute: the form above anchors on Table 17 (``anchor="table17"``, the EXOSIMS
 convention); anchoring on Table 19 with a normalized position factor
 (``anchor="table19"``) reproduces implementations that build the absolute
-scale from the wavelength table. Both are exposed and documented so
-consumers can match their existing outputs exactly.
+scale from the wavelength table, as pyEDITH does. Both are available so
+that a consumer can match its own absolute scale.
+
+The functions broadcast their array arguments against each other, so a grid
+of sightlines by wavelengths needs an extra axis on the angles
+(``dlon_deg[:, None]``). Wavelengths are in nm. A value in um is not
+rejected: it is clamped to the blue end of Table 19.
 
 Wavelength interpolation is linear in log10-log10 space by default; the
 ``interpolation`` option selects the quadratic or cubic spline readings used
-by EXOSIMS and pyEDITH. Position
-interpolation is bilinear, with out-of-range queries clamped to the table
-edge and near-Sun exclusion cells filled with the nearest tabulated value
-(see ``zodi.tables``).
+by EXOSIMS and pyEDITH. Position interpolation is bilinear, with
+out-of-range queries clamped to the table edge and near-Sun exclusion cells
+filled with the nearest tabulated value (see ``zodi.tables``).
 """
 
 import numpy as np
@@ -52,10 +55,11 @@ __all__ = [
     "zodi_flux_ratio",
 ]
 
-# AYO default: local zodi surface brightness of a typical target, AB mag
-# arcsec-2 (monochromatic, at 550 nm). Stark et al. (2014, Appendix C) quote
-# a median of 23.0 for their target list at 135 deg from the Sun. The value at
-# the (90 deg, 0 deg) helio-ecliptic reference geometry is 22.0.
+# Local zodi surface brightness of a typical target, AB mag arcsec-2
+# (monochromatic, at 550 nm): the average value listed in the AYO papers.
+# Stark et al. (2014, Appendix B) find a median of 23.0 for their target list
+# at 135 deg from the Sun. AYO itself uses the ecliptic latitude of each star.
+# The value at the (90 deg, 0 deg) helio-ecliptic reference geometry is 22.0.
 AYO_DEFAULT_ZODI_MAG_V = 23.0
 # V-band effective wavelength used as the AYO reference, nm.
 V_BAND_WAVELENGTH_NM = 550.0
@@ -202,9 +206,9 @@ def reddening_factor(wavelength_nm, elongation_deg=90.0):
     The factor ``f_co = 1 + s * log10(lambda / 500 nm)`` multiplies a solar
     spectrum to give the zodiacal color. ``f_co = 1`` is solar color. The
     slope is ``s = 0.9`` blue of 500 nm and ``0.6`` red of it at 90 deg
-    elongation, and ``1.2`` and ``0.8`` at 30 deg. It is interpolated
-    linearly in elongation between 30 and 90 deg and held at the end values
-    outside, as the paper states for elongations below 30 and above 90 deg.
+    elongation, and ``1.2`` and ``0.8`` at 30 deg. The paper holds these
+    values above 90 and below 30 deg and says that elongations in between
+    can be interpolated; this function interpolates the slope linearly.
 
     Eq. 22 is stated for 220 nm to 2.5 um. Wavelengths outside that range
     are clamped to its ends (the library's edge-clamp convention), so the
@@ -246,10 +250,10 @@ def solar_color_correction(
         F_sun(lambda) f_co(lambda) / (F_sun(lambda_ref) f_co(lambda_ref)).
 
     This is the physical alternative to :func:`color_correction`, which
-    reads Table 19 by log-log interpolation (the convention of the yield
-    codes, and the default). Table 19 has no point between 1.2 and 2.2 um;
-    this form needs none. In photon units the ratio gains exactly
-    ``lambda / lambda_ref``, as in :func:`color_correction`.
+    reads Table 19 by log-log interpolation and is the default. Table 19
+    has no point between 1.2 and 2.2 um; this form needs none. In photon
+    units the ratio gains exactly ``lambda / lambda_ref``, as in
+    :func:`color_correction`.
 
     The solar spectrum is a caller input; the library bundles none. It is
     read by linear interpolation in log10-log10 space, so it must be
@@ -341,15 +345,18 @@ def ayo_default_ab_mag(
     reference_wavelength_nm=V_BAND_WAVELENGTH_NM,
     interpolation="linear",
 ):
-    """AYO default zodi surface brightness at any wavelength, AB mag arcsec-2.
+    """Single local zodi brightness for any target, at any wavelength, in AB.
 
-    The AYO convention gives every target one surface brightness at 550 nm
-    (23 mag arcsec-2, AB, monochromatic) and carries it to other wavelengths
-    with the Leinert Table 19 color. The 23 mag is a typical target
-    brightness, the median that Stark et al. (2014) quote for their target
-    list at 135 deg from the Sun, and not the value at one date. Pass
-    ``mag_v=22.0`` for the exposure-time calibration convention, which is
-    the value at the (90 deg, 0 deg) helio-ecliptic reference geometry. The
+    One surface brightness at 550 nm (23 mag arcsec-2, AB, monochromatic),
+    carried to other wavelengths with the Leinert Table 19 color, for
+    calculations that have no pointing. The 23 mag is the average listed in
+    the AYO papers and the median that Stark et al. (2014, Appendix B) find
+    for their target list at 135 deg from the Sun. It is not what AYO applies
+    to a star: AYO uses the ecliptic latitude of each target at that solar
+    longitude, which is
+    ``surface_brightness_ab_mag(135.0, beta_deg, wavelength_nm)``. Pass
+    ``mag_v=22.0`` for the brightness at the (90 deg, 0 deg) helio-ecliptic
+    reference geometry, which is brighter than most targets. The
     color is applied in F_nu (see
     :func:`ab_color_correction`), so the result follows the same color as
     the position-dependent path in :func:`surface_brightness_ab_mag`.
@@ -464,12 +471,13 @@ def zodi_flux_ratio(
     anchor="table17",
     interpolation="linear",
 ):
-    """Local zodi in the flux-ratio dialect (EXOSIMS ``fZ``, jaxedith ``Fzodi``).
+    """Local zodi in the flux-ratio dialect (EXOSIMS ``fZ``, pyEDITH ``Fzodi``).
 
     The photon-unit specific intensity per square arcsecond divided by the
-    zero-magnitude flux density of the observing band, following the
-    Stark/EXOSIMS convention
-    ``fZ = I_photon / arcsec2 / (F0 / dlambda)``.
+    zero-magnitude flux density of the observing band, following
+    ``EXOSIMS.ZodiacalLight.Stark``:
+    ``fZ = I_photon / arcsec2 / (F0 / dlambda)``. (The ``fZ`` of the EXOSIMS
+    prototype is a constant magnitude times the Table 19 color.)
 
     Args:
         dlon_deg: Helio-ecliptic longitude difference in degrees.

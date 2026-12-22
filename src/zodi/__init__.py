@@ -5,13 +5,14 @@ every function computes in the namespace of its array inputs, so numpy
 callers stay numpy end to end while JAX callers get functions that jit,
 vmap, and differentiate natively.
 
-The package owns the conventions shared by the exoplanet imaging yield
+The package owns the conventions behind the exoplanet imaging yield
 and exposure-time codes: the Leinert et al. (1998) local zodi tables and
-their interpolation (``zodi.zodi``), the Stark et al. (2014) / EXOSIMS
-exozodi chain including the grey-scatterer band correction
-(``zodi.exozodi``), and the conversions between the surface-brightness
-dialects in use across codes (``zodi.units``). Geometry, star catalogs,
-spectra, and bandpasses are caller inputs, never package state.
+their interpolation (``zodi.zodi``), the Stark et al. (2014) exozodi
+surface brightness with the radial scaling and the grey-scatterer band
+corrections of EXOSIMS and pyEDITH (``zodi.exozodi``), and the
+conversions between the surface-brightness dialects in use across codes
+(``zodi.units``). Geometry, star catalogs, spectra, and bandpasses are
+caller inputs, never package state.
 """
 
 from importlib import import_module

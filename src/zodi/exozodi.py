@@ -1,18 +1,19 @@
-"""Exozodiacal light conventions following Stark et al. (2014) and EXOSIMS.
+"""Exozodiacal light conventions of Stark et al. (2014), EXOSIMS, and pyEDITH.
 
 One zodi of exozodiacal dust has the optical depth of the solar zodiacal
 cloud at 1 AU, placed at the Earth-equivalent instellation distance
 (EEID, ``sqrt(L)`` AU) of the target star, where it receives the same
 bolometric insolation. For a solar twin its V-band surface brightness
-there is ``x = 22`` mag arcsec-2. Stark et al. (2014, Eq. C4) gives the
-surface brightness at the EEID,
+there is ``x = 22`` mag arcsec-2. Stark et al. (2014, Eq. C4) give the
+surface brightness at the EEID, which they apply at every planet position,
 
     I_EZ(EEID) = n_EZ * F0V * 10**(-0.4 (MV - MV_sun)) * 10**(-0.4 x) / L
 
-and, for a radially flat optical depth, the surface brightness at any
-other radius follows the ``1/r**2`` illumination falloff measured from
-the EEID, ``I_EZ(r) = I_EZ(EEID) * (EEID / r)**2``. Because
-``EEID**2 = L``, the luminosity cancels:
+The dependence on radius is the extension that EXOSIMS and pyEDITH make.
+For a radially flat optical depth, the surface brightness at any other
+radius follows the ``1/r**2`` illumination falloff measured from the EEID,
+``I_EZ(r) = I_EZ(EEID) * (EEID / r)**2``. Because ``EEID**2 = L``, the
+luminosity cancels:
 
     I_EZ(r) = n_EZ * F0V * 10**(-0.4 (MV - MV_sun)) * 10**(-0.4 x)
               * f_lambda * f(theta) / r**2
@@ -47,14 +48,15 @@ flavors of the same assumption are in production use:
   the scattered term truncated beyond 10 um, the two constants calibrated
   once against the local zodi wavelength dependence (Leinert Table 19),
   and ``f_lambda`` computed as the ratio of bandpass-averaged intensities
-  between the observing band and V.
+  between the observing band and V. EXOSIMS writes the thermal term with
+  synphot's normalized ``BlackBodyNorm1D`` and fits photon intensities, so
+  its two constants are not interchangeable with the ones fitted here.
 
 This module implements both flavors. Because the calibration model is
 linear in ``(f_star, f_thermal)``, the fit is a closed-form least-squares
 solve (:func:`fit_grey_scatter_constants`); the constants therefore adapt
-to whatever spectral units and normalization the caller's star spectrum
-uses, rather than being magic numbers tied to one code's spectrum
-handling.
+to the normalization of the caller's star spectrum, which has to be an
+energy density per unit wavelength.
 
 Both flavors reach an observing band through the same step,
 :func:`band_color_factor`: the ratio of the response-weighted mean photon
@@ -68,6 +70,10 @@ Inclination handling follows the EXOSIMS convention: the latitudinal
 factor is evaluated at ``theta = 90 deg - inclination`` after folding the
 inclination into [0, 90] deg, with three published models available (see
 :func:`latitudinal_factor`).
+
+Wavelengths in this module are in um. The functions that take one raise a
+ValueError for a host value above 200 um, which is almost certainly in nm.
+A JAX value is not checked.
 """
 
 import functools
@@ -112,7 +118,7 @@ _PLANCK_UM_K = const.h * const.c / (const.k_B * const.um2m)
 _SQRT_PLANCK_PREFACTOR = math.sqrt(2 * const.h * const.c**2 / const.um2m**4)
 
 # Wavelength arguments in this module are in um. A value above this bound is
-# almost certainly a nm value passed by mistake (the zodi and units modules
+# almost certainly a nm value passed by mistake (the functions of zodi.zodi
 # take nm), since the Leinert Table 19 spectrum ends at 140 um.
 MAX_WAVELENGTH_UM = 200.0
 
@@ -130,7 +136,7 @@ def _check_wavelength_um(wavelength_um):
     if np.nanmax(np.asarray(wavelength_um, dtype=np.float64)) > MAX_WAVELENGTH_UM:
         raise ValueError(
             f"wavelength_um exceeds {MAX_WAVELENGTH_UM} um; exozodi functions take "
-            "um (the zodi and units modules take nm)"
+            "um (the functions of zodi.zodi take nm)"
         )
 
 
@@ -254,10 +260,13 @@ def theta_from_inclination(inclination_deg):
     an edge-on system (90 deg) looks along the midplane (theta 0).
 
     Args:
-        inclination_deg: Orbital inclination(s) in degrees.
+        inclination_deg: Orbital inclination(s) in degrees, in [0, 360].
+            Negative and larger angles are not folded and give an angle
+            outside [0, 90].
 
     Returns:
-        Model angle theta in degrees, in [0, 90].
+        Model angle theta in degrees, in [0, 90] for inclinations in
+        [0, 360].
     """
     xp = array_namespace(inclination_deg)
     beta = xp.asarray(inclination_deg)
@@ -296,7 +305,7 @@ def latitudinal_factor(
       this profile with a cubic spline; this implementation is piecewise
       linear, which agrees at every tabulated latitude and differs by
       up to 2.3 percent between nodes.
-    - ``"lindler2006"``: the TPF planner polynomial (Savransky et al.
+    - ``"lindler2006"``: the polynomial of Lindler (Savransky et al.
       2010, eq. 16), renormalized to 1 at theta = 0:
       ``(2.44 - 0.0403 theta + 0.000269 theta**2) / 2.44``.
     - ``"stark2014"``: Stark et al. (2014), eq. B4:
@@ -306,11 +315,13 @@ def latitudinal_factor(
     Args:
         theta_deg: Latitudinal angle in degrees (for local zodi, the
             absolute ecliptic latitude; for exozodi, use
-            :func:`theta_from_inclination`).
+            :func:`theta_from_inclination`), in [0, 90]. Outside that range
+            ``"leinert"`` holds the edge value and the two polynomials
+            extrapolate.
         model: ``"leinert"``, ``"lindler2006"``, or ``"stark2014"``.
         interp_lon_deg: Table 17 longitude of the ``"leinert"`` profile;
             static configuration, snapped to the nearest tabulated
-            longitude.
+            longitude. It is not wrapped, so pass a value in [0, 180].
         reference: Viewing geometry at which one zodi has its reference
             surface brightness. ``"plane"`` (the default) is each model's
             published normalization, 1 in the plane of the disk and 1.02
@@ -384,13 +395,13 @@ def grey_scatter_intensity(
         wavelength_um: Wavelength grid in um.
         star_flux: Stellar spectral flux density per unit wavelength,
             in energy units (for example W m-2 um-1), sampled on
-            ``wavelength_um``. It must have the normalization of the
+            ``wavelength_um``. A photon density cannot be used, even with
+            refitted constants, because the thermal term is an energy
+            radiance. The spectrum must have the normalization of the
             spectrum that the constants were fitted with, because only the
             scattered term scales with it. A star at its flux at Earth with
             constants fitted to a radiance makes the thermal term dominate
-            even in the optical. The two terms are summed as energy
-            densities, so a photon density (which differs by a factor of
-            wavelength) needs constants fitted in photon units.
+            even in the optical.
         f_star: Scattering constant converting stellar flux to surface
             brightness (from :func:`fit_grey_scatter_constants`).
         f_thermal: Thermal constant converting ``B_lambda`` to surface
@@ -427,11 +438,12 @@ def fit_grey_scatter_constants(
     The model is linear in the two constants, so the least-squares fit is
     the closed-form solution of the 2x2 normal equations; no iterative
     optimizer is involved. Calibrating with a solar spectrum against the
-    Leinert Table 19 local zodi spectrum reproduces the EXOSIMS
-    calibration procedure. The fit is least squares in energy units, so
-    the constants are valid for any star spectrum supplied as an energy
-    density per unit wavelength with the same normalization; a photon
-    weighted fit of the same data gives a different ``f_star``.
+    Leinert Table 19 local zodi spectrum follows the EXOSIMS calibration
+    with one difference: EXOSIMS fits photon intensities and this function
+    fits energy intensities, so the relative weights of the wavelengths and
+    the constants differ. The constants are valid for any star spectrum
+    supplied as an energy density per unit wavelength with the same
+    normalization.
     The cutoff uses the same decision precision as :func:`grey_scatter_intensity`.
 
     Args:
@@ -668,7 +680,9 @@ def band_color_factor(
     Raises:
         ValueError: If a host response is zero everywhere on the grid, or,
             with ``"local_zodi"``, nonzero outside 0.22 to 2.5 um. The grid
-            itself may extend further. JAX responses are not checked.
+            itself may extend further. JAX responses are not checked, and
+            the range is checked only when the wavelength grid is a host
+            array too.
     """
     _check_wavelength_um(wavelength_um)
     if isinstance(dust_color, str) and dust_color == "local_zodi":

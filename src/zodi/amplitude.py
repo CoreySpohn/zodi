@@ -172,7 +172,9 @@ class AbstractDustAmplitude(ABC):
 class SurfaceBrightnessDust(AbstractDustAmplitude):
     """Stark et al. (2014, ApJ 795, 122) surface-brightness convention.
 
-    Physically, one zodi is a fixed vertical optical depth at the EEID.
+    Physically, one zodi is a fixed vertical optical depth at the EEID. The
+    paper gives the brightness there; the inverse-square dependence on radius
+    is an extension.
     Scattered surface brightness in passband X is proportional to the
     stellar flux density in X at the dust, so at the EEID it is
     ``n I_X,sun (L_X / L_X,sun) / (L / L_sun)``. The 'band' rule uses
@@ -180,8 +182,10 @@ class SurfaceBrightnessDust(AbstractDustAmplitude):
     the 'bolometric' rule assumes solar colour for every host and uses
     ``host_luminosity_lsun`` instead of the band luminosity ratio.
 
-    ``mag_per_arcsec2`` calibrates one zodi around the reference star
-    (default: solar V, 22 mag arcsec-2 at 1 AU, also the solar EEID).
+    ``mag_per_arcsec2`` is the brightness of one zodi at 1 AU from a star
+    with the band magnitude of the reference star (default: solar V, 22 mag
+    arcsec-2, where 1 AU is also the solar EEID). The luminosity of the
+    reference star is recorded and does not enter any result.
     ``reference_radius_au`` and ``viewing`` label the calibration; methods
     apply the declared inverse-square law in AU, with no implicit radius
     renormalization, band correction, or inclination correction. A custom

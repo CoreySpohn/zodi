@@ -6,8 +6,10 @@ Data provenance
 
     - Table 17: zodiacal light brightness as a function of helio-ecliptic
       longitude (rows) and ecliptic latitude (columns), at 500 nm, in units
-      of 1e-8 W m-2 sr-1 um-1. Cells inside the near-Sun exclusion zone are
-      not tabulated (stored here as ``nan``).
+      of 1e-8 W m-2 sr-1 um-1. The printed columns run from 0 to 75 deg;
+      the column at 90 deg holds the value at the ecliptic pole, 77, which
+      the paper gives in the caption. Cells inside the near-Sun exclusion
+      zone are not tabulated (stored here as ``nan``).
     - Table 19: zodiacal light spectral radiance at the reference geometry
       (helio-ecliptic longitude 90 deg, ecliptic latitude 0 deg) as a
       function of wavelength, in W m-2 sr-1 um-1.
@@ -21,8 +23,9 @@ along each longitude row (so queries clamp instead of returning ``nan``);
 codes that instead want near-Sun queries to look catastrophically bright
 (a scheduler-penalty convention) can build their own fill from
 ``TABLE17_RAW``. The reference cell (90 deg, 0 deg) is 259e-8 W m-2 sr-1
-um-1, which differs from Table 19 at 0.5 um (2.6e-6) by about 0.4 percent;
-see the conventions documentation for how the two anchorings are exposed.
+um-1, which Table 19 prints to two figures at 0.5 um (2.6e-6), 0.4 percent
+higher; see the conventions documentation for how the two anchorings are
+exposed.
 """
 
 import numpy as np

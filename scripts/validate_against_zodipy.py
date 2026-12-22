@@ -1,7 +1,10 @@
 """Cross-code benchmark of zodi against zodipy (Kelsall 1998 DIRBE model).
 
-zodipy implements an INDEPENDENT interplanetary dust model (Kelsall et
-al. 1998, fit to COBE/DIRBE) with an independent codebase, which makes it
+zodipy implements a different interplanetary dust model (Kelsall et
+al. 1998, fit to COBE/DIRBE) with an independent codebase. Its map of the
+sky is independent of the visible photometry behind Leinert Table 17. The
+levels in these two bands are not fully independent, because the infrared
+entries of Table 19 come from COBE as well. The comparison is still
 a strong external check against unit, orientation, and geometry-convention
 errors: the two models describe the same dust cloud and agree to tens of
 percent where both are well calibrated, so any large discrepancy indicates
@@ -17,8 +20,8 @@ JSON handoff:
     uv run --no-project --with zodipy python validate_against_zodipy.py \
         zodipy /tmp/zodi_rows.json
 
-Expected band (measured 2026-07): brightness ratios zodi/Kelsall of
-0.95-1.25 at 1.25 um over elongations 60-180 deg and latitudes 0-90 deg,
+Expected band: brightness ratios zodi/Kelsall of
+0.95-1.23 at 1.25 um over elongations 60-180 deg and latitudes 0-90 deg,
 degrading to ~1.7 at the 2.2 um anti-solar point.
 """
 

@@ -19,9 +19,9 @@ zodi is experimental: its API may change between major versions.
   Table 17 position dependence and Table 19 wavelength dependence, with the
   interpolation, anchoring, and near-Sun conventions of the production
   codes stated explicitly (`zodi.specific_intensity`, `zodi.zodi_flux_ratio`).
-- The exozodi chain of Stark et al. (2014), anchored at the EEID with the
-  radial scaling measured from the EEID, which gives the same scaled
-  intensity as the EXOSIMS chain anchored at 1 AU
+- The V-band exozodi surface brightness of Stark et al. (2014) at the EEID,
+  extended with a $1/r^2$ radial scaling measured from the EEID, which gives
+  the same scaled intensity as the EXOSIMS chain anchored at 1 AU
   (`zodi.exozodi_flux_ratio_v`, `zodi.jez0`,
   `zodi.scale_jez`), the three published latitudinal models
   (`zodi.latitudinal_factor`), and the
@@ -39,14 +39,14 @@ zodi is experimental: its API may change between major versions.
 
 Documentation is at [zodi.readthedocs.io](https://zodi.readthedocs.io).
 `docs/conventions.md` states every model, constant, and known cross-code
-difference with sources and measured deltas; `docs/evidence.md` maps
-each claim to an executable check and its kind of evidence. Cross-code
-benchmark scripts against
+difference with sources and measured deltas; `docs/evidence.md` lists the
+main executable checks and their kind of evidence. Comparison scripts for
 EXOSIMS, skyscapes, and zodipy live in `scripts/` and are runnable by
-anyone with those packages installed. Current results: exact agreement
-with the EXOSIMS closed-form models and magnitude chain, float64
-round-off agreement with skyscapes, and 0.95-1.23 brightness ratios
-against the independent Kelsall model at 1.25 um.
+anyone with those packages installed. Current results: agreement to
+round-off with the EXOSIMS closed-form models and magnitude chain, and
+brightness ratios of 0.95-1.23 against the Kelsall et al. (1998) model at
+1.25 um. The skyscapes script checks a wrapper around this library and is
+not an independent comparison.
 
 ## Design
 
@@ -83,9 +83,8 @@ exozodi) live in skyscapes. Use
 for Jy/arcsec2, or scale `zodi.ab_color_correction` by a reference flux to
 construct a spectrum.
 
-Random sampling is deliberately absent from the library: any distribution
-it exposes is a quantile function (inverse CDF), and callers bring uniforms
-from their own generator, whether that is `numpy.random` or `jax.random`.
+Random sampling is deliberately absent from the library, and it exposes no
+population distributions, such as the number of zodis of a star.
 
 ## Not this library
 
@@ -101,11 +100,15 @@ reflected-light brightness conventions used in exoplanet direct imaging.
 pip install zodi
 ```
 
-Use `zodi[test]` for NumPy-only tests. To run both JAX precision lanes,
-install the JAX test extra and select the lane explicitly.
+The tests are in the repository and not in the installed package, so
+running them needs a clone. Use the `test` extra for NumPy-only tests. To
+run both JAX precision lanes, install the JAX test extra and select the
+lane explicitly.
 
 ```shell
-pip install "zodi[test-jax]"
+git clone https://github.com/CoreySpohn/zodi.git
+cd zodi
+pip install -e ".[test-jax]"
 pytest --precision=float32
 pytest --precision=float64
 ```

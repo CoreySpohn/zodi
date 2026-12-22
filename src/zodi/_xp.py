@@ -4,8 +4,10 @@ Every public zodi function computes through the array API namespace of its
 array arguments: numpy inputs run pure numpy and return numpy arrays, jax
 inputs trace natively (tracers pass the dispatch, so functions jit, grad,
 and vmap without special casing), and plain Python scalars fall back to
-numpy. The library never imports jax; the namespace is picked up
-automatically when jax arrays flow in.
+numpy. This dispatch never imports jax; the namespace is picked up
+automatically when jax arrays flow in. (``zodi.amplitude``, which is
+loaded on first use, imports jax where it is installed to register its
+records as PyTrees.)
 """
 
 import array_api_compat

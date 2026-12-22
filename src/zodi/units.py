@@ -31,8 +31,8 @@ __all__ = [
 def mag_to_flux_ratio(mag_arcsec2):
     """Surface brightness magnitude to dimensionless flux ratio.
 
-    The flux-ratio dialect (EXOSIMS ``fZ``/``fEZ``, jaxedith
-    ``Fzodi``/``Fexozodi``, pyEDITH) expresses surface brightness as
+    The flux-ratio dialect (EXOSIMS ``fZ``, pyEDITH
+    ``Fzodi``/``Fexozodi``) expresses surface brightness as
     ``10**(-0.4 * mag)`` per square arcsecond, relative to whatever
     zero-magnitude flux density the consumer multiplies back in.
 
