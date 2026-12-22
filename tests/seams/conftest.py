@@ -30,6 +30,6 @@ collect_ignore = []
 if not _installed("jax", "skyscapes", "optixstuff", "orbix"):
     collect_ignore.append("test_skyscapes_precision.py")
 if not _installed("EXOSIMS", "synphot"):
-    collect_ignore.append("test_exosims_pins.py")
+    collect_ignore += ["test_exosims_pins.py", "test_exosims_color_host.py"]
 if not _installed("pyEDITH"):
     collect_ignore.append("test_pyedith_pins.py")

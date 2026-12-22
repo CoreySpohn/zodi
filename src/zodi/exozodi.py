@@ -21,9 +21,15 @@ with ``r`` in AU, ``L`` in solar luminosities, and ``MV_sun = 4.83``.
 The stellar V-band luminosity enters through the magnitude term; the
 bolometric luminosity only sets where the EEID lies. (For a radial
 profile ``tau ~ r**-gamma`` the exponent becomes ``2 + gamma``; this
-module adopts the flat profile.) Rescaling from 1 AU while also keeping
-the ``1/L`` of Eq. C4, as in the EXOSIMS Fundamental Concepts
-documentation, counts the luminosity twice; EXOSIMS v3.6.6 fixed it.
+module adopts the flat profile.)
+
+The chain can store its reference value at either radius. This module
+stores the value at the EEID (:func:`jez0`, with the ``1/L`` of Eq. C4)
+and :func:`scale_jez` multiplies by ``L / r**2``. EXOSIMS (version 3.6.6
+and later) stores the value at 1 AU (``calc_JEZ0``, without the ``1/L``)
+and ``SimulatedUniverse.scale_JEZ`` multiplies by ``1 / r**2``. The two
+reference values differ by the factor ``L`` and the scaled intensities
+are the same.
 
 The band correction ``f_lambda`` rests on one physical assumption: the
 dust is a GREY SCATTERER, so the scattered component of the exozodi
@@ -50,12 +56,21 @@ to whatever spectral units and normalization the caller's star spectrum
 uses, rather than being magic numbers tied to one code's spectrum
 handling.
 
+Both flavors reach an observing band through the same step,
+:func:`band_color_factor`: the ratio of the response-weighted mean photon
+intensity of the dust spectrum in the observing band to that in the
+reference (V) band, on the caller's star spectrum and bandpass samples.
+The dust spectrum is the star spectrum itself for the stellar-color
+flavor and :func:`grey_scatter_intensity` for the scattered-plus-thermal
+flavor. This is the ``f_lambda`` that :func:`jez0` takes.
+
 Inclination handling follows the EXOSIMS convention: the latitudinal
 factor is evaluated at ``theta = 90 deg - inclination`` after folding the
 inclination into [0, 90] deg, with three published models available (see
 :func:`latitudinal_factor`).
 """
 
+import functools
 import math
 
 import numpy as np
@@ -70,7 +85,10 @@ __all__ = [
     "MAX_WAVELENGTH_UM",
     "MV_SUN",
     "T_DUST_K",
+    "band_average",
+    "band_color_factor",
     "blackbody_spectral_radiance",
+    "dust_color",
     "exozodi_flux_ratio_band",
     "exozodi_flux_ratio_v",
     "fit_grey_scatter_constants",
@@ -96,6 +114,10 @@ _SQRT_PLANCK_PREFACTOR = math.sqrt(2 * const.h * const.c**2 / const.um2m**4)
 # almost certainly a nm value passed by mistake (the zodi and units modules
 # take nm), since the Leinert Table 19 spectrum ends at 140 um.
 MAX_WAVELENGTH_UM = 200.0
+
+# Wavelength range in um of the Leinert et al. (1998) Eq. 22 reddening of
+# the zodiacal light relative to the solar spectrum.
+_LOCAL_ZODI_COLOR_RANGE_UM = (0.22, 2.5)
 
 
 def _check_wavelength_um(wavelength_um):
@@ -245,7 +267,25 @@ def theta_from_inclination(inclination_deg):
     return 90.0 - beta
 
 
-def latitudinal_factor(theta_deg, model="leinert", interp_lon_deg=135.0):
+@functools.cache
+def _latitudinal_reference(model, interp_lon_deg, reference):
+    """In-plane-normalized factor at the viewing geometry that defines one zodi."""
+    if reference == "face_on":
+        return float(latitudinal_factor(90.0, model, interp_lon_deg))
+    if reference == "isotropic":
+        # mean over uniform cos(i) with theta = 90 deg - i, so the weight is
+        # cos(theta) d(theta); the 0.05 deg grid holds every table latitude
+        theta = np.linspace(0.0, 90.0, 1801)
+        radians = np.deg2rad(theta)
+        integrand = latitudinal_factor(theta, model, interp_lon_deg) * np.cos(radians)
+        steps = np.diff(radians)
+        return float(0.5 * np.sum(steps * (integrand[1:] + integrand[:-1])))
+    raise ValueError("reference must be 'plane', 'face_on', or 'isotropic'")
+
+
+def latitudinal_factor(
+    theta_deg, model="leinert", interp_lon_deg=135.0, *, reference="plane"
+):
     """Latitudinal brightness factor of the dust disk.
 
     Three published models (see the EXOSIMS Fundamental Concepts
@@ -272,6 +312,13 @@ def latitudinal_factor(theta_deg, model="leinert", interp_lon_deg=135.0):
         interp_lon_deg: Table 17 longitude of the ``"leinert"`` profile;
             static configuration, snapped to the nearest tabulated
             longitude.
+        reference: Viewing geometry at which the exozodi level is defined,
+            that is, where the factor is 1 and one zodi has its reference
+            surface brightness. ``"plane"`` (the default) is each model's
+            published normalization in the plane of the disk.
+            ``"face_on"`` divides by the factor at theta = 90 deg.
+            ``"isotropic"`` divides by the mean of the factor over randomly
+            oriented disks (uniform ``cos(inclination)``).
 
     Returns:
         Dimensionless latitudinal factor.
@@ -279,16 +326,20 @@ def latitudinal_factor(theta_deg, model="leinert", interp_lon_deg=135.0):
     xp = array_namespace(theta_deg)
     theta = xp.asarray(theta_deg)
     if model == "lindler2006":
-        return (2.44 - 0.0403 * theta + 0.000269 * theta**2) / 2.44
-    if model == "stark2014":
+        factor = (2.44 - 0.0403 * theta + 0.000269 * theta**2) / 2.44
+    elif model == "stark2014":
         s = xp.sin(theta * (np.pi / 180.0))
-        return 1.02 - 0.566 * s - 0.884 * s**2 + 0.853 * s**3
-    if model == "leinert":
+        factor = 1.02 - 0.566 * s - 0.884 * s**2 + 0.853 * s**3
+    elif model == "leinert":
         row = int(np.argmin(np.abs(tables.LON_GRID_DEG - float(interp_lon_deg))))
         profile = tables.TABLE17_FILLED[row]
         profile = profile / profile[0]
-        return interp1d_clamped(tables.BETA_GRID_DEG, profile, theta)
-    raise ValueError("model must be 'leinert', 'lindler2006', or 'stark2014'")
+        factor = interp1d_clamped(tables.BETA_GRID_DEG, profile, theta)
+    else:
+        raise ValueError("model must be 'leinert', 'lindler2006', or 'stark2014'")
+    if reference == "plane":
+        return factor
+    return factor / _latitudinal_reference(model, float(interp_lon_deg), reference)
 
 
 def blackbody_spectral_radiance(wavelength_um, temperature_k):
@@ -412,6 +463,204 @@ def fit_grey_scatter_constants(
     return f_star, f_thermal
 
 
+def _trapezoid_weights(xp, dtype, wavelength_um):
+    """Trapezoid node weights of a grid, differenced on the host when possible.
+
+    The trapezoid rule on samples ``y`` is ``sum(weights * y)``: each node
+    carries half the width of the interval on either side of it.
+    """
+    if dtype is not None and array_namespace(wavelength_um) is array_namespace():
+        steps = np.diff(np.asarray(wavelength_um, dtype=np.float64))
+        nodes = np.zeros(steps.size + 1)
+        nodes[:-1] += steps
+        nodes[1:] += steps
+        return xp.asarray(0.5 * nodes, dtype=dtype)
+    lam = xp.asarray(wavelength_um)
+    steps = lam[1:] - lam[:-1]
+    zero = xp.zeros_like(lam[:1])
+    return 0.5 * (xp.concat([steps, zero]) + xp.concat([zero, steps]))
+
+
+def band_average(wavelength_um, values, response):
+    """Response-weighted mean of a spectrum over a bandpass.
+
+    ``integral(values * response dlam) / integral(response dlam)``, both by
+    the trapezoid rule on the caller's grid, so the result has the units of
+    ``values``. The pointwise product is integrated as sampled: a caller
+    who needs a finer quadrature resamples the spectrum and the response
+    first. This is the specific intensity that synphot-based codes form as
+    ``Observation(spectrum, bandpass).integrate() / bandpass.equivwidth()``
+    when the samples are taken on the observation's own wavelength set.
+
+    The trapezoid weights are folded into the response, so the mean is one
+    matrix product of the spectra with the normalized band weights: a
+    stack of ``m`` responses is applied to every spectrum at once.
+
+    Args:
+        wavelength_um: Increasing wavelength grid in um, shape ``(n,)``.
+        values: Spectrum sampled on the grid, wavelength on the last axis;
+            leading axes are batch axes.
+        response: Bandpass response (throughput) on the same grid, in any
+            normalization, nonzero somewhere on the grid. Shape ``(n,)``
+            for one band or ``(m, n)`` for a stack of ``m`` bands.
+
+    Returns:
+        Band mean of ``values``, without the wavelength axis. A stack of
+        responses adds a trailing band axis: spectra of shape ``(..., n)``
+        and responses of shape ``(m, n)`` give ``(..., m)``.
+    """
+    _check_wavelength_um(wavelength_um)
+    xp, dtype = _working_namespace(wavelength_um, values, response)
+    weight = xp.asarray(response, dtype=dtype) * _trapezoid_weights(
+        xp, dtype, wavelength_um
+    )
+    total = xp.tensordot(xp.asarray(values, dtype=dtype), weight, axes=((-1,), (-1,)))
+    return total / xp.sum(weight, axis=-1)
+
+
+def dust_color(wavelength_um, kind="grey"):
+    """Color of the dust relative to the illuminating spectrum.
+
+    The dimensionless factor ``rho(lam)`` that multiplies the star
+    spectrum to give the scattered spectrum of the dust, normalized to 1 at
+    0.5 um. Being a ratio of two spectra at one wavelength, it is the same
+    in power and photon units.
+
+    - ``"grey"``: ``rho = 1``; the dust scatters every wavelength alike and
+      the exozodi has the color of its star.
+    - ``"local_zodi"``: the reddening of the zodiacal light relative to the
+      Sun at elongations of 90 deg and beyond (Leinert et al. 1998,
+      Eq. 22): ``1 + 0.9 log10(lam / 0.5 um)`` below 0.5 um and
+      ``1 + 0.6 log10(lam / 0.5 um)`` above, defined from 0.22 to 2.5 um.
+      Applying it to another star assumes that its dust has the color of
+      the solar zodiacal cloud, which is a convention and not a
+      measurement.
+
+    Args:
+        wavelength_um: Wavelength in um.
+        kind: ``"grey"`` or ``"local_zodi"``.
+
+    Returns:
+        Dust color factor with the shape of ``wavelength_um``.
+
+    Raises:
+        ValueError: If ``kind`` is unknown, or if a host wavelength lies
+            outside the range of ``"local_zodi"``. Traced wavelengths are
+            not checked.
+    """
+    xp = array_namespace(wavelength_um)
+    lam = xp.asarray(wavelength_um) * 1.0
+    if kind == "grey":
+        return xp.ones_like(lam)
+    if kind == "local_zodi":
+        if xp is array_namespace():
+            low, high = _LOCAL_ZODI_COLOR_RANGE_UM
+            host = np.asarray(wavelength_um, dtype=np.float64)
+            if np.nanmin(host) < low or np.nanmax(host) > high:
+                raise ValueError(
+                    f"the 'local_zodi' dust color is defined from {low} to {high} um"
+                )
+        slope = xp.where(lam < 0.5, 0.9, 0.6)
+        return 1.0 + slope * xp.log10(lam / 0.5)
+    raise ValueError("kind must be 'grey' or 'local_zodi'")
+
+
+def _dust_color_samples(xp, dtype, wavelength_um, color):
+    """Dust color on the grid from a named curve or the caller's samples.
+
+    A named curve on a host grid is evaluated on the host in float64
+    before it is staged at the working precision.
+    """
+    if not isinstance(color, str):
+        return xp.asarray(color, dtype=dtype)
+    if array_namespace(wavelength_um) is array_namespace():
+        host = np.asarray(wavelength_um, dtype=np.float64)
+        return xp.asarray(dust_color(host, color), dtype=dtype)
+    return dust_color(wavelength_um, color)
+
+
+def band_color_factor(
+    wavelength_um,
+    intensity,
+    response,
+    reference_response,
+    *,
+    photon_units=True,
+    dust_color="grey",
+):
+    """Band color factor ``f_lambda`` of a dust spectrum relative to V.
+
+    The ratio of the band-mean intensity in the observing band to the
+    band-mean intensity in the reference band, each a
+    :func:`band_average` of the same spectrum. With ``photon_units`` the
+    means are photon rates per unit wavelength, which is the dialect of
+    :func:`jez0`: ``F0V * f_lambda`` is then the band's photon flux density
+    for a V-band value of ``F0V``. The two production flavors of the
+    grey-scatterer assumption differ only in the spectrum passed in:
+
+    - stellar color (scattered light only): ``intensity`` is the star's
+      spectral flux density. The result is the star's own color between
+      the two bands, and no calibration constant enters.
+    - scattered plus thermal: ``intensity`` is
+      :func:`grey_scatter_intensity` for that star, which adds the dust's
+      thermal emission. This is the EXOSIMS ``starColorFactor``.
+
+    The stellar-color factor and the magnitude rule of
+    :func:`exozodi_flux_ratio_band` describe the same spectrum in two
+    dialects. For magnitudes defined through the same two responses,
+
+        f_lambda = 10**(-0.4 (m_band - m_V)) * F0_band / F0_V
+
+    where ``F0`` is the band mean of the zero-magnitude spectrum in the
+    same units: the magnitude rule is relative to each band's own zero
+    point, and this factor is relative to the V-band value.
+
+    A dust color other than grey multiplies the spectrum inside both band
+    means (see :func:`dust_color`). For smooth bands the result is the
+    grey factor times the dust color at the band center over that at the
+    reference band center.
+
+    Args:
+        wavelength_um: Increasing wavelength grid in um covering both
+            bands, shape ``(n,)``.
+        intensity: Dust or star spectrum on the grid, per unit wavelength
+            in energy units (any normalization), wavelength on the last
+            axis.
+        response: Observing bandpass response on the grid, shape ``(n,)``
+            or ``(m, n)`` for a stack of bands.
+        reference_response: Reference (V) bandpass response on the grid,
+            shape ``(n,)`` or ``(m, n)``. Two stacks pair band by band.
+        photon_units: Weight the spectrum by wavelength so the means are
+            photon rates. Pass False for an energy-unit ratio, or for a
+            spectrum that is already in photon units.
+        dust_color: Color of the dust relative to ``intensity``: ``"grey"``
+            (the default, no change), ``"local_zodi"``, or samples of the
+            color factor on the grid.
+
+    Returns:
+        Dimensionless band color factor, 1 when the two responses are the
+        same. A stack of responses adds a trailing band axis, as in
+        :func:`band_average`.
+    """
+    _check_wavelength_um(wavelength_um)
+    xp, dtype = _working_namespace(
+        wavelength_um, intensity, response, reference_response, dust_color
+    )
+    spectrum = xp.asarray(intensity, dtype=dtype)
+    if photon_units:
+        spectrum = spectrum * xp.asarray(wavelength_um, dtype=dtype)
+    if not (isinstance(dust_color, str) and dust_color == "grey"):
+        spectrum = spectrum * _dust_color_samples(xp, dtype, wavelength_um, dust_color)
+    band = band_average(wavelength_um, spectrum, response)
+    reference = band_average(wavelength_um, spectrum, reference_response)
+    # one reference band for a stack of observing bands, or the reverse
+    if np.ndim(response) > np.ndim(reference_response):
+        reference = reference[..., None]
+    elif np.ndim(reference_response) > np.ndim(response):
+        band = band[..., None]
+    return band / reference
+
+
 def jez0(
     f0v_ph_s_m2,
     mv_star,
@@ -421,28 +670,33 @@ def jez0(
     mag_1zodi=MAG_1ZODI_V_ARCSEC2,
     mv_sun=MV_SUN,
 ):
-    """Reference exozodi intensity at the EEID for 1 zodi (EXOSIMS ``calc_JEZ0``).
+    """Reference exozodi intensity at the EEID for 1 zodi.
 
     ``JEZ0 = F0V * 10**(-0.4 (MV - MV_sun)) * 10**(-0.4 x) * f_lambda
     * bandwidth / L`` in ph s-1 m-2 arcsec-2 when ``F0V`` is in
     ph s-1 m-2 nm-1 and the bandwidth in nm. This is Stark et al. (2014)
     Eq. C4 in the observing band, i.e. the value at the EEID
-    (``sqrt(L)`` AU), not at 1 AU. EXOSIMS ``calc_JEZ0`` (v3.6.6 and
-    later) is the 1 AU value, without the ``1/L``: this function with
-    ``l_star_lsun=1`` equals it, and with the star's luminosity equals it
-    divided by ``L``. Scale to an epoch with :func:`scale_jez`.
+    (``sqrt(L)`` AU), not at 1 AU. Scale to an epoch with
+    :func:`scale_jez`.
+
+    EXOSIMS ``calc_JEZ0`` (version 3.6.6 and later) is the same chain
+    evaluated at 1 AU, without the division by ``L``: this function's
+    value equals the EXOSIMS value divided by ``L``, this function with
+    ``l_star_lsun=1`` equals the EXOSIMS value, and the scaled
+    intensities agree (see :func:`scale_jez`).
 
     Args:
         f0v_ph_s_m2: V-band zero-magnitude flux density in
             ph s-1 m-2 nm-1 (the caller's photometric system).
         mv_star: Absolute V magnitude of the star.
         l_star_lsun: Bolometric luminosity in solar units.
-        flambda: Band color scale factor (1 for V): a ratio of physical
-            photon fluxes, observing band over V. Average the model in
-            photon units (an energy-weighted mean is off by roughly the
-            wavelength ratio), or use a stellar-color ratio for the
-            scattered-only flavor. A color built from magnitudes needs the
-            zero-point ratio ``F0_band / F0_V`` included.
+        flambda: Band color scale factor (1 for V) from
+            :func:`band_color_factor`, with :func:`grey_scatter_intensity`
+            as the spectrum for the scattered-plus-thermal flavor or the
+            star spectrum for the scattered-only flavor. It is a ratio of
+            physical photon fluxes, observing band over V. A color built
+            from magnitudes needs the zero-point ratio ``F0_band / F0_V``
+            included.
         bandwidth_nm: Bandpass equivalent width in nm.
         mag_1zodi: V surface brightness of one zodi in mag arcsec-2.
         mv_sun: Absolute V magnitude of the Sun.
@@ -480,10 +734,12 @@ def scale_jez(jez0_value, nzodi, r_au, fbeta, l_star_lsun):
     the result depends on the star only through its V-band luminosity and
     color.
 
-    EXOSIMS ``SimulatedUniverse.scale_JEZ`` (v3.6.6 and later) applies
-    ``n_EZ * f(theta) / r**2`` to its 1 AU ``JEZ0``. Because :func:`jez0`
-    carries a ``1/L`` that this function multiplies back, the two chains
-    agree to round-off.
+    EXOSIMS (version 3.6.6 and later) carries the luminosity in the other
+    place: its ``calc_JEZ0`` is the value at 1 AU, without the ``1/L``,
+    and ``SimulatedUniverse.scale_JEZ`` applies ``n_EZ * f(theta) / r**2``
+    to it. The two reference values differ by the factor ``L``, and for
+    the same inputs ``scale_jez(jez0(...), ...)`` equals the EXOSIMS
+    scaled intensity.
 
     Args:
         jez0_value: Reference intensity at the EEID from :func:`jez0`.

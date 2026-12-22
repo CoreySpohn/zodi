@@ -320,6 +320,17 @@ def _amplitude_mag(record):
             id="grey-scatter",
         ),
         pytest.param(
+            partial(
+                exozodi.band_color_factor,
+                _EXO_WAVE_UM,
+                response=np.array([0.0, 0.5, 1.0, 0.25]),
+                reference_response=np.array([1.0, 0.75, 0.25, 0.0]),
+            ),
+            (np.array([10.0, 3.0, 1.0, 0.25]),),
+            32,
+            id="band-color",
+        ),
+        pytest.param(
             partial(exozodi.jez0, 1200.0, 4.25, 1.5, bandwidth_nm=20.0),
             (1.2,),
             80,
@@ -379,6 +390,8 @@ def test_dust_forward_precision(fn, args, n_ops):
     for simple scalings. The Planck sensitivity x/(1-exp(-x)) is below 13
     at these wavelengths, so 96 covers six exponent roundings plus 18
     for amplitude, conversion and the positive scattered/thermal sum.
+    The band color factor is a ratio of four positive three-term sums with
+    one product per term, well inside 32.
     The local amplitude adds one product to the Table 17/19 budget above.
     """
     _assert_forward(fn, args, n_ops)

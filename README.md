@@ -19,16 +19,18 @@ zodi is experimental: its API may change between major versions.
   Table 17 position dependence and Table 19 wavelength dependence, with the
   interpolation, anchoring, and near-Sun conventions of the production
   codes stated explicitly (`zodi.specific_intensity`, `zodi.zodi_flux_ratio`).
-- The exozodi chain of Stark et al. (2014), anchored at the EEID and
-  matching EXOSIMS `calc_JEZ0` (v3.6.6 and later) at unit luminosity, with the radial scaling
-  measured from the EEID (`zodi.exozodi_flux_ratio_v`, `zodi.jez0`,
+- The exozodi chain of Stark et al. (2014), anchored at the EEID with the
+  radial scaling measured from the EEID, which gives the same scaled
+  intensity as the EXOSIMS chain anchored at 1 AU
+  (`zodi.exozodi_flux_ratio_v`, `zodi.jez0`,
   `zodi.scale_jez`), the three published latitudinal models
   (`zodi.latitudinal_factor`), and the
   grey-scatterer band correction in both production flavors: the
   stellar-color scaling used by pyEDITH (`zodi.exozodi_flux_ratio_band`)
   and the scattered-plus-thermal spectrum model used by EXOSIMS, with its
   calibration as a closed-form least-squares fit
-  (`zodi.fit_grey_scatter_constants`).
+  (`zodi.fit_grey_scatter_constants`). Either flavor reaches a band from a
+  host spectrum and a bandpass through `zodi.band_color_factor`.
 - Unit conversions between the dialects in common use: magnitudes per
   square arcsecond, flux ratio per square arcsecond, spectral radiance,
   photon rates, and MJy per steradian (`zodi.units`).

@@ -109,6 +109,85 @@ class TestLatitudinalFactor:
         with pytest.raises(ValueError):
             exozodi.latitudinal_factor(0.0, model="nope")
 
+    @vv.case("exozodi-conventions", "code-verification", basis="exact-algebra")
+    def test_plane_reference_is_the_published_normalization(self, xp):
+        """Fails if naming the default reference changes any value."""
+        theta = xp.asarray(np.array([0.0, 12.5, 30.0, 61.0, 90.0]))
+        for model in ("leinert", "lindler2006", "stark2014"):
+            np.testing.assert_array_equal(
+                np.asarray(
+                    exozodi.latitudinal_factor(theta, model=model, reference="plane")
+                ),
+                np.asarray(exozodi.latitudinal_factor(theta, model=model)),
+            )
+
+    @vv.case(
+        "exozodi-conventions",
+        "code-verification",
+        srq="exozodi surface brightness versus stellar type and separation",
+    )
+    def test_reference_constants_match_their_closed_forms(self):
+        """Fails if a reference divides by the wrong constant.
+
+        Face-on divides by the factor at theta = 90 deg. Isotropic divides
+        by the mean over uniform cos(i), the integral of f(theta) cos(theta)
+        over theta, which has a closed form for each model: term by term
+        for the two polynomials and segment by segment for the piecewise
+        linear table profile. The quadrature inside the library is a
+        trapezoid rule at 0.05 deg, converged to 2e-8 (measured against a
+        grid 100 times finer); the bound is 1e-7.
+        """
+        from zodi import tables
+
+        deg = 180.0 / np.pi
+        row = int(np.argmin(np.abs(tables.LON_GRID_DEG - 135.0)))
+        profile = tables.TABLE17_FILLED[row] / tables.TABLE17_FILLED[row][0]
+        beta = np.deg2rad(tables.BETA_GRID_DEG)
+        slope = np.diff(profile) / np.diff(beta)
+        leinert_mean = np.sum(
+            profile[1:] * np.sin(beta[1:])
+            - profile[:-1] * np.sin(beta[:-1])
+            + slope * np.diff(np.cos(beta))
+        )
+        lindler_mean = (
+            2.44
+            - 0.0403 * deg * (np.pi / 2 - 1.0)
+            + 0.000269 * deg**2 * (np.pi**2 / 4 - 2.0)
+        ) / 2.44
+        stark_mean = 1.02 - 0.566 / 2 - 0.884 / 3 + 0.853 / 4
+        expected = {
+            "leinert": (77.0 / 179.0, leinert_mean, 0.4302, 0.6643),
+            "lindler2006": (0.9919 / 2.44, lindler_mean, 0.4065, 0.6290),
+            "stark2014": (0.423, stark_mean, 0.4230, 0.6556),
+        }
+        theta = np.array([0.0, 20.0, 45.0, 90.0])
+        for model, (face_on, mean, face_on_4, mean_4) in expected.items():
+            plane = exozodi.latitudinal_factor(theta, model=model)
+            np.testing.assert_allclose(
+                plane / exozodi.latitudinal_factor(theta, model, reference="face_on"),
+                face_on,
+                rtol=1e-12,
+            )
+            np.testing.assert_allclose(
+                plane / exozodi.latitudinal_factor(theta, model, reference="isotropic"),
+                mean,
+                rtol=1e-7,
+            )
+            np.testing.assert_allclose([face_on, mean], [face_on_4, mean_4], atol=5e-5)
+
+    def test_face_on_reference_is_one_face_on_on_both_backends(self, xp):
+        """Fails if the reference constant is lost or recast on a backend."""
+        for model in ("leinert", "lindler2006", "stark2014"):
+            got = exozodi.latitudinal_factor(
+                xp.asarray(90.0), model=model, reference="face_on"
+            )
+            eps = np.finfo(np.asarray(got).dtype).eps
+            np.testing.assert_allclose(got, 1.0, rtol=8 * eps, atol=0)
+
+    def test_unknown_reference_raises(self):
+        with pytest.raises(ValueError, match="reference must be"):
+            exozodi.latitudinal_factor(0.0, reference="nope")
+
 
 class TestBlackbody:
     def test_wien_peak_location(self):
@@ -265,6 +344,312 @@ class TestJez:
         )
         direct = f0 * flam * bw * fbeta * exozodi.exozodi_flux_ratio_v(nz, mv, r)
         np.testing.assert_allclose(chain, direct, rtol=1e-12)
+
+
+def _top_hat(lam, low, high):
+    return ((lam >= low) & (lam <= high)).astype(np.float64)
+
+
+class TestBandColor:
+    LAM = np.linspace(0.4, 1.9, 61)
+    V = _top_hat(LAM, 0.5, 0.6)
+    BAND = _top_hat(LAM, 1.4, 1.8)
+
+    @vv.case("exozodi-conventions", "code-verification", basis="floating-point")
+    def test_reference_band_and_photon_flat_spectrum_return_one(self, xp):
+        """Fails if the two band means use different weights or drop the photon weight.
+
+        The same response in both slots divides a number by itself. An
+        energy spectrum proportional to 1/lambda is flat in photons, so each
+        band mean is that constant: one rounding per product and one per
+        term of the four sums, at most 16 nonzero terms each.
+        """
+        star = xp.asarray(1e3 * self.LAM**-2)
+        v, band = xp.asarray(self.V), xp.asarray(self.BAND)
+        assert float(exozodi.band_color_factor(self.LAM, star, v, v)) == 1.0
+        flat = xp.asarray(1.0 / self.LAM)
+        got = np.asarray(exozodi.band_color_factor(self.LAM, flat, band, v))
+        np.testing.assert_allclose(got, 1.0, rtol=0, atol=80 * np.finfo(got.dtype).eps)
+
+    @vv.case(
+        "exozodi-conventions",
+        "code-verification",
+        srq="exozodi band color factor of a host spectrum",
+    )
+    def test_power_law_matches_the_closed_form(self):
+        """Fails if the photon weight is missing or doubled, or the ratio is inverted.
+
+        The mean of lam**q over [a, b] is
+        (b**(q + 1) - a**(q + 1)) / ((q + 1) (b - a)). An energy spectrum
+        lam**-3 has q = -2 in photons and q = -3 in energy. On a grid that
+        spans exactly one band the trapezoid error is h**2 q (q - 1) / 12
+        lam**2, below 3e-7 for h = 1e-4 um at 0.5 um. A top hat sampled as
+        a step on a wider grid adds a half-sample ramp at each edge, which
+        moves the band mean by less than h / width (1e-3 here); the factor
+        of about 0.11 differs from the energy form (0.04) and from its
+        inverse by far more.
+        """
+
+        def mean(q, a, b):
+            return (b ** (q + 1) - a ** (q + 1)) / ((q + 1) * (b - a))
+
+        h = 1e-4
+        for a, b in ((0.5, 0.6), (1.4, 1.8)):
+            lam = np.linspace(a, b, round((b - a) / h) + 1)
+            got = exozodi.band_average(lam, lam**-2, np.ones_like(lam))
+            np.testing.assert_allclose(got, mean(-2, a, b), rtol=3e-7)
+
+        lam = np.linspace(0.4, 1.9, 15001)
+        star = lam**-3
+        v, band = _top_hat(lam, 0.5, 0.6), _top_hat(lam, 1.4, 1.8)
+        for photon_units, q in ((True, -2), (False, -3)):
+            got = exozodi.band_color_factor(
+                lam, star, band, v, photon_units=photon_units
+            )
+            expected = mean(q, 1.4, 1.8) / mean(q, 0.5, 0.6)
+            np.testing.assert_allclose(got, expected, rtol=2e-3)
+
+    @vv.case("exozodi-conventions", "code-verification", basis="floating-point")
+    def test_scattered_only_factor_ignores_the_scattering_constant(self, xp):
+        """Fails if the scattering constant survives the ratio of band means.
+
+        The constant multiplies every term of both sums: one rounding per
+        product, at most 16 nonzero terms per sum.
+        """
+        star = xp.asarray(1e3 * self.LAM**-2)
+        v, band = xp.asarray(self.V), xp.asarray(self.BAND)
+        base = np.asarray(exozodi.band_color_factor(self.LAM, star, band, v))
+        for f_star in (1.4e-7, 3.0):
+            dust = exozodi.grey_scatter_intensity(self.LAM, star, f_star, 0.0)
+            got = exozodi.band_color_factor(self.LAM, dust, band, v)
+            np.testing.assert_allclose(
+                got, base, rtol=80 * np.finfo(base.dtype).eps, atol=0
+            )
+
+    @vv.case("exozodi-conventions", "code-verification")
+    def test_thermal_term_matters_only_in_the_infrared(self):
+        """Fails if the thermal term leaks below 2 um or is lost beyond it.
+
+        Constants are the Table 19 fit with a 5772 K blackbody as the solar
+        proxy. At 261.5 K the Wien tail is exp(-34) at 1.6 um, so the
+        factor moves by less than 1e-6 there. The fit crosses near 3.5 um,
+        so the thermal term carries most of a 4 to 5 um band. Beyond the
+        10 um scattering cutoff the scattered-only factor is exactly zero
+        and the full factor is not.
+        """
+        from zodi import tables
+
+        table_lam = tables.TABLE19_WAVELENGTH_UM
+        f_star, f_thermal = exozodi.fit_grey_scatter_constants(
+            table_lam,
+            exozodi.blackbody_spectral_radiance(table_lam, 5772.0),
+            tables.TABLE19_RADIANCE_W_M2_SR_UM,
+        )
+        lam = np.geomspace(0.4, 30.0, 4001)
+        star = exozodi.blackbody_spectral_radiance(lam, 5772.0)
+        v = _top_hat(lam, 0.5, 0.6)
+
+        def factors(low, high):
+            band = _top_hat(lam, low, high)
+            return tuple(
+                exozodi.band_color_factor(
+                    lam,
+                    exozodi.grey_scatter_intensity(lam, star, f_star, thermal),
+                    band,
+                    v,
+                )
+                for thermal in (f_thermal, 0.0)
+            )
+
+        full, scattered = factors(1.44, 1.76)
+        np.testing.assert_allclose(full, scattered, rtol=1e-6)
+        full, scattered = factors(4.0, 5.0)
+        assert full > 2.0 * scattered
+        full, scattered = factors(20.0, 30.0)
+        assert scattered == 0.0
+        assert full > 0.0
+
+    def test_jax_matches_numpy_on_a_narrow_host_grid(self):
+        """Fails if grid steps are differenced on device, or jit or vmap changes it.
+
+        Steps of 1e-5 um at 1.6 um are 84 float32 spacings, so steps
+        differenced after staging would be wrong by about one percent each,
+        and the mean of these ramps by about 1e-4. Differenced on the host,
+        the float32 result carries one rounding per product and per term of
+        four sums of 64 terms. The leading axis of the spectra is a batch.
+        """
+        jax = pytest.importorskip("jax")
+        jnp = jax.numpy
+        lam = 1.6 + 1e-5 * np.arange(64)
+        ramp = np.linspace(0.0, 1.0, 64)
+        spectra = np.stack([1.0 + ramp, 2.0 - ramp, 1.0 + ramp**2])
+        band, reference = ramp, 1.0 - ramp
+        expected = exozodi.band_color_factor(lam, spectra, band, reference)
+        assert expected.shape == (3,)
+
+        def one(spectrum):
+            return exozodi.band_color_factor(
+                lam, spectrum, jnp.asarray(band), jnp.asarray(reference)
+            )
+
+        got = jax.jit(jax.vmap(one))(jnp.asarray(spectra))
+        tolerance = 4 * 64 * np.finfo(got.dtype).eps
+        np.testing.assert_allclose(got, expected, rtol=tolerance, atol=0)
+        np.testing.assert_allclose(
+            exozodi.band_color_factor(lam, jnp.asarray(spectra), band, reference),
+            expected,
+            rtol=tolerance,
+            atol=0,
+        )
+
+    @vv.case("exozodi-conventions", "code-verification", basis="floating-point")
+    def test_stack_of_responses_matches_one_band_at_a_time(self, xp):
+        """Fails if a stack of responses mixes bands or loses the band axis.
+
+        Spectra of shape (3, n) against responses of shape (2, n) give
+        (3, 2), and each column is the single-response result: the same
+        sums of products in another order, one rounding per product and per
+        term of two sums of 61 terms.
+        """
+        ramp = np.linspace(0.0, 1.0, self.LAM.size)
+        spectra = xp.asarray(np.stack([1.0 + ramp, 2.0 - ramp, 1.0 + ramp**2]))
+        bands = np.stack([self.BAND, 0.2 + ramp])
+        v = xp.asarray(self.V)
+        mean = np.asarray(exozodi.band_average(self.LAM, spectra, xp.asarray(bands)))
+        factor = np.asarray(
+            exozodi.band_color_factor(self.LAM, spectra, xp.asarray(bands), v)
+        )
+        assert mean.shape == factor.shape == (3, 2)
+        tolerance = 4 * 61 * np.finfo(mean.dtype).eps
+        for k, band in enumerate(bands):
+            one = xp.asarray(band)
+            np.testing.assert_allclose(
+                mean[:, k],
+                exozodi.band_average(self.LAM, spectra, one),
+                rtol=tolerance,
+                atol=0,
+            )
+            np.testing.assert_allclose(
+                factor[:, k],
+                exozodi.band_color_factor(self.LAM, spectra, one, v),
+                rtol=2 * tolerance,
+                atol=0,
+            )
+
+    @pytest.mark.float64_only(reason="finite differences at eps=1e-4")
+    def test_gradients_through_spectrum_and_response(self):
+        """Fails if a derivative through either band mean is wrong or stopped."""
+        jax = pytest.importorskip("jax")
+        from jax.test_util import check_grads
+
+        jnp = jax.numpy
+        lam = np.linspace(0.4, 1.9, 13)
+        spectrum = jnp.asarray(1.0 + 0.5 * np.sin(3.0 * lam))
+        band = jnp.asarray(0.2 + np.exp(-((lam - 1.5) ** 2) / 0.02))
+        reference = jnp.asarray(0.2 + np.exp(-((lam - 0.6) ** 2) / 0.02))
+        check_grads(
+            partial(exozodi.band_color_factor, lam),
+            (spectrum, band, reference),
+            order=2,
+            modes=("fwd", "rev"),
+            eps=1e-4,
+            atol=1e-4,
+            rtol=1e-4,
+        )
+
+
+class TestDustColor:
+    LAM = np.linspace(0.3, 2.5, 2201)
+    V = _top_hat(LAM, 0.5, 0.6)
+
+    @vv.case("exozodi-conventions", "code-verification", basis="exact-algebra")
+    def test_normalized_at_half_a_micron(self, xp):
+        """Fails if a curve is not 1 at 0.5 um or a branch of the law is swapped.
+
+        log10(1) is exactly zero, so both curves are exactly 1 at 0.5 um.
+        Away from it the law is 0.9 per decade below 0.5 um and 0.6 above;
+        the float32 lane rounds the ratio, the logarithm, the product and
+        the sum.
+        """
+        for kind in ("grey", "local_zodi"):
+            assert float(exozodi.dust_color(xp.asarray(0.5), kind)) == 1.0
+        lam = np.array([0.25, 0.5, 1.0, 2.0])
+        got = np.asarray(exozodi.dust_color(xp.asarray(lam), "local_zodi"))
+        slope = np.array([0.9, 0.6, 0.6, 0.6])
+        np.testing.assert_allclose(
+            got,
+            1.0 + slope * np.log10(lam / 0.5),
+            rtol=8 * np.finfo(got.dtype).eps,
+            atol=0,
+        )
+        grey = np.asarray(exozodi.dust_color(xp.asarray(lam)))
+        np.testing.assert_array_equal(grey, np.ones(4))
+
+    @vv.case("exozodi-conventions", "code-verification", basis="exact-algebra")
+    def test_grey_leaves_the_factor_unchanged(self, xp):
+        """Fails if the grey dust color changes a band color factor.
+
+        The grey keyword skips the product and a color of ones multiplies
+        every sample by exactly 1, so all three results are bitwise equal.
+        """
+        star = xp.asarray(1e3 * self.LAM**-2)
+        v, band = xp.asarray(self.V), xp.asarray(_top_hat(self.LAM, 1.4, 1.8))
+        base = np.asarray(exozodi.band_color_factor(self.LAM, star, band, v))
+        for color in ("grey", exozodi.dust_color(self.LAM), xp.ones(self.LAM.size)):
+            got = exozodi.band_color_factor(self.LAM, star, band, v, dust_color=color)
+            np.testing.assert_array_equal(np.asarray(got), base)
+
+    @vv.case(
+        "exozodi-conventions",
+        "code-verification",
+        srq="exozodi band color factor of a host spectrum",
+    )
+    @pytest.mark.parametrize("temperature_k", [5772.0, 3600.0])
+    def test_local_zodi_factor_separates_from_the_host_color(self, xp, temperature_k):
+        """Fails if the dust color enters one band mean only, or at the wrong band.
+
+        Across a 20 percent band the dust color is nearly linear in
+        wavelength, so the factor over the grey factor is the dust color at
+        the band center over that at the V center. Measured departure for
+        blackbody hosts: 0.07 to 0.18 percent at 5772 K and 0.10 to 0.32
+        percent at 3600 K for bands at 0.7, 1.0 and 1.6 um; the bound is
+        0.5 percent. A color applied to one band mean only is off by 2 to
+        27 percent. The named curve and its samples on the grid agree to
+        float32 rounding of two sums.
+        """
+        star = xp.asarray(exozodi.blackbody_spectral_radiance(self.LAM, temperature_k))
+        v = xp.asarray(self.V)
+        samples = xp.asarray(exozodi.dust_color(self.LAM, "local_zodi"))
+        for center in (0.7, 1.0, 1.6):
+            band = xp.asarray(_top_hat(self.LAM, 0.9 * center, 1.1 * center))
+            grey = np.asarray(exozodi.band_color_factor(self.LAM, star, band, v))
+            red = np.asarray(
+                exozodi.band_color_factor(
+                    self.LAM, star, band, v, dust_color="local_zodi"
+                )
+            )
+            expected = exozodi.dust_color(center, "local_zodi") / exozodi.dust_color(
+                0.55, "local_zodi"
+            )
+            np.testing.assert_allclose(red / grey, expected, rtol=5e-3, atol=0)
+            from_samples = exozodi.band_color_factor(
+                self.LAM, star, band, v, dust_color=samples
+            )
+            np.testing.assert_allclose(from_samples, red, rtol=1e-4, atol=0)
+
+    def test_local_zodi_rejects_wavelengths_outside_its_range(self):
+        """Fails if the reddening law is extrapolated or a bad name passes."""
+        for lam in (0.2, 2.6, np.array([0.5, 3.0])):
+            with pytest.raises(ValueError, match="is defined from"):
+                exozodi.dust_color(lam, "local_zodi")
+        lam = np.linspace(0.4, 3.0, 27)
+        with pytest.raises(ValueError, match="is defined from"):
+            exozodi.band_color_factor(
+                lam, lam**-2, lam > 1.0, lam < 0.6, dust_color="local_zodi"
+            )
+        with pytest.raises(ValueError, match="kind must be"):
+            exozodi.dust_color(0.5, "blue")
+        assert exozodi.dust_color(np.array([0.22, 2.5]), "local_zodi").shape == (2,)
 
 
 def test_backend_parity():
