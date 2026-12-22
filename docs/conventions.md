@@ -158,6 +158,48 @@ instead misses $(\lambda/\lambda_V)^2$, a factor of 2.7 in flux at
 910 nm; a test compares the default against the position-dependent
 path to guard this.
 
+### 2.6 Two readings of the local zodi color
+
+The default color is Table 19 read by linear interpolation in log10-log10
+space (`zodi.color_correction`), the convention of the yield and
+exposure-time codes. It stays the default and is bit-for-bit unchanged.
+
+Leinert et al. (1998) also give the color in physical form (their Eq. 14
+with the reddening of Eq. 22): the solar spectrum times a color factor
+relative to 500 nm,
+
+$$
+f_\mathrm{co}(\lambda, \epsilon) = 1 + s \log_{10}\frac{\lambda}{500\,\mathrm{nm}},
+$$
+
+with $s = 0.9$ for $\lambda < 500$ nm and $0.6$ for $\lambda \ge 500$ nm at
+elongation $\epsilon = 90^\circ$, and $1.2$ and $0.8$ at $30^\circ$. The
+slopes are linear in $\epsilon$ between $30^\circ$ and $90^\circ$ and held
+outside. `zodi.reddening_factor` is $f_\mathrm{co}$, and
+`zodi.solar_color_correction` is
+
+$$
+\frac{F_\odot(\lambda)\, f_\mathrm{co}(\lambda, \epsilon)}
+     {F_\odot(\lambda_\mathrm{ref})\, f_\mathrm{co}(\lambda_\mathrm{ref}, \epsilon)},
+$$
+
+with the solar spectrum $F_\odot$ supplied by the caller (the library bundles
+none; smooth or band-average a line-resolved spectrum first). In photon
+units the ratio gains $\lambda/\lambda_\mathrm{ref}$, as for
+`color_correction`.
+
+The analytic form is the better reading for colors between about 1.0 and
+1.6 um: Table 19 has no tabulated point between 1.2 and 2.2 um, and the
+log-log reading between those two neighbors falls faster than the physical
+form just past 1.2 um. Toward 2.2 um, where Table 19 has a tabulated point
+again, the table reading is the closer one (see the evidence page for the
+sizes). Its
+limits: Leinert states Eq. 22 for 220 nm to 2.5 um, and the code clamps
+the factor outside that range; the paper itself notes the factor is least
+certain in the ultraviolet and beyond 1 um, where it is partly an
+extrapolation; it describes scattered light only, not the thermal emission
+that takes over beyond about 3 um; and it needs a solar spectrum.
+
 ## 3. Exozodiacal light
 
 ### 3.1 The magnitude chain
@@ -331,7 +373,7 @@ implements the corrected form and says so.
 
 ## References
 
-- Leinert, C., et al. 1998, A&AS 127, 1 (Tables 17 and 19)
+- Leinert, C., et al. 1998, A&AS 127, 1 (Tables 17 and 19; Eqs. 14 and 22)
 - Stark, C. C., et al. 2014, ApJ 795, 122 (Appendices B and C)
 - Savransky, D., Kasdin, N. J., Cady, E. 2010, PASP 122, 401 (eq. 16)
 - Kelsall, T., et al. 1998, ApJ 508, 44 (via zodipy, for validation)

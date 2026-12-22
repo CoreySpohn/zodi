@@ -28,6 +28,24 @@ Numbers below are from 2026-07 on linux x86-64, float64, unless noted.
 | zodipy cross-model | cross-code benchmark (different model) | brightness against the independent Kelsall (1998) implementation at matched Earth-observer geometry | `scripts/validate_against_zodipy.py` (two processes; zodipy pins numpy below 2) | ratios 0.95-1.23 at 1.25 um over elongations 60-180 deg and latitudes 0-90 deg (gate band 0.7-1.4); 1.04-1.67 at 2.2 um, informational |
 | Units arbiter | code verification | conversions against astropy references and hypothesis round-trips | unit suite | MJy conversion matches astropy 7.2.2 to 1e-12; AB/mag round trips to 1e-10 |
 
+## Table 19 color between 1.2 and 2.2 um
+
+Table 19 has no tabulated point between 1.2 and 2.2 um, and its log-log
+reading falls about 12 percent faster than per-filter Hubble sky slopes
+between 1.05 and 1.6 um; JWST NIRCam same-visit colors show 16 percent
+between F115W and F150W. The analytic form (`zodi.solar_color_correction`)
+recovers the shape: with a smoothed CALSPEC solar spectrum at 90 deg
+elongation, the $F_\lambda$ color $I(1.537\,\mu\mathrm{m})/I(1.055\,\mu\mathrm{m})$
+is 0.4005 for the Table 19 reading, 0.4566 for the analytic form, and 0.4619
+for the ZodiSURF model fitted to Hubble. The gain does not extend to 2 um:
+with all three spectra set equal at 0.55 um, the analytic form is 4 to 5
+percent below ZodiSURF from 1.0 to 1.5 um (the Table 19 reading runs from 5
+percent above to 9 percent below over the same range), and 13 to 16 percent
+below at 2.0 to 2.2 um, where the Table 19 reading is within 5 percent.
+ZodiSURF states a tested range of 0.3 to 1.6 um. These comparisons are
+calibration-type context, not validation, and are the two readings
+described in conventions section 2.6.
+
 ## Running the cross-code scripts
 
 ```
