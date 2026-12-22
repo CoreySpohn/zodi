@@ -149,9 +149,23 @@ $10^{23 - 48.6/2.5}$ Jy) and `zodi.units.mag_to_flux_ratio`.
 
 ### 2.5 The AYO default and color in AB
 
-The AYO / ETC calibration convention fixes the local zodi at 22 mag
-arcsec$^{-2}$ (AB) at V (550 nm) and carries it to other wavelengths
-with the Table 19 color. An AB magnitude is a flux per unit frequency,
+The AYO convention gives every target one local zodi brightness, 23 mag
+arcsec$^{-2}$ (AB) at V (550 nm), and carries it to other wavelengths
+with the Table 19 color. The value describes a typical target. Stark et
+al. (2014, Appendix C) quote a median of 23.0 for their target list, with
+22.5 in the ecliptic plane and 23.4 at the poles, for observations at 135
+deg from the Sun in ecliptic longitude. At that longitude the
+position-dependent path of this library has a median of 22.94 over an
+isotropic sky.
+
+Exposure-time calibrations often use 22 instead, which is the value at the
+(90, 0) deg reference geometry of Table 19 (22.01 here). Pass `mag_v=22.0`
+to reproduce them. One zodi of exozodi is also 22 mag arcsec$^{-2}$
+(`zodi.exozodi.MAG_1ZODI_V_ARCSEC2`), a separate quantity seen from outside
+the cloud. Neither number replaces the brightness of a given target on a
+given date, which is `zodi.surface_brightness_ab_mag`.
+
+An AB magnitude is a flux per unit frequency,
 so the color must be an $F_\nu$ ratio: the Table 19 ratio times
 $(\lambda/\lambda_\mathrm{ref})^2$. `zodi.ab_color_correction` is that
 ratio and `zodi.ayo_default_ab_mag` applies it to the default. Applying

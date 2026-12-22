@@ -106,7 +106,7 @@ def test_core_color_traces_reference_wavelength_with_scalar_target():
         np.testing.assert_allclose(
             grad, -exponent * expected / ref64, rtol=color_rtol + slope_rtol, atol=0
         )
-    expected_mag = 22.0 - 2.5 * (slope + 2) * np.log10(700.0 / ref64)
+    expected_mag = 23.0 - 2.5 * (slope + 2) * np.log10(700.0 / ref64)
     np.testing.assert_allclose(
         jax.jit(lambda ref: ayo_default_ab_mag(700.0, reference_wavelength_nm=ref))(
             reference

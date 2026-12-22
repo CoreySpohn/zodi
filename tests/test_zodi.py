@@ -419,8 +419,23 @@ def test_ayo_default_color_matches_leinert_path_color(wavelength_nm):
     np.testing.assert_allclose(ayo, path, atol=1e-12)
 
 
+def test_ayo_default_is_the_median_sky_and_not_the_reference_cell():
+    """Fails if the default stops being a typical target brightness.
+
+    Stark et al. (2014, Appendix C) quote a median of 23.0 for their target
+    list, observed at 135 deg from the Sun in longitude. An isotropic sky at
+    that longitude has latitudes uniform in sin(beta); its median through the
+    position-dependent path is 22.94. The value at (90, 0) deg is 22.01.
+    """
+    beta = np.degrees(np.arcsin(np.linspace(0.0, 1.0, 2001)))
+    sky = zodi.surface_brightness_ab_mag(np.full(beta.size, 135.0), beta, 550.0)
+    np.testing.assert_allclose(np.median(sky), zodi.AYO_DEFAULT_ZODI_MAG_V, atol=0.1)
+    reference = zodi.surface_brightness_ab_mag(90.0, 0.0, 550.0)
+    np.testing.assert_allclose(reference, 22.0, atol=0.02)
+
+
 def test_ayo_default_reference_wavelength_returns_reference_mag():
-    np.testing.assert_allclose(zodi.ayo_default_ab_mag(550.0), 22.0, atol=1e-14)
+    np.testing.assert_allclose(zodi.ayo_default_ab_mag(550.0), 23.0, atol=1e-14)
     np.testing.assert_allclose(
         zodi.ayo_default_ab_mag(550.0, mag_v=21.5), 21.5, atol=1e-14
     )

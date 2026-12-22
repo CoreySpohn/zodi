@@ -52,11 +52,11 @@ __all__ = [
     "zodi_flux_ratio",
 ]
 
-# AYO / ETC calibration default: local zodi surface brightness, AB mag arcsec-2
-# (monochromatic, at 550 nm). It is the value at the (90 deg, 0 deg)
-# helio-ecliptic reference geometry, not an average over pointings; sky
-# away from that geometry and outside a keep-out is typically fainter.
-AYO_DEFAULT_ZODI_MAG_V = 22.0
+# AYO default: local zodi surface brightness of a typical target, AB mag
+# arcsec-2 (monochromatic, at 550 nm). Stark et al. (2014, Appendix C) quote
+# a median of 23.0 for their target list at 135 deg from the Sun. The value at
+# the (90 deg, 0 deg) helio-ecliptic reference geometry is 22.0.
+AYO_DEFAULT_ZODI_MAG_V = 23.0
 # V-band effective wavelength used as the AYO reference, nm.
 V_BAND_WAVELENGTH_NM = 550.0
 
@@ -343,11 +343,14 @@ def ayo_default_ab_mag(
 ):
     """AYO default zodi surface brightness at any wavelength, AB mag arcsec-2.
 
-    The AYO convention fixes the surface brightness at 550 nm (22 mag
-    arcsec-2, AB, monochromatic) and carries it to other wavelengths with
-    the Leinert Table 19 color. The 22 mag is the value at the
-    (90 deg, 0 deg) helio-ecliptic reference geometry, not a pointing
-    average. The color is applied in F_nu (see
+    The AYO convention gives every target one surface brightness at 550 nm
+    (23 mag arcsec-2, AB, monochromatic) and carries it to other wavelengths
+    with the Leinert Table 19 color. The 23 mag is a typical target
+    brightness, the median that Stark et al. (2014) quote for their target
+    list at 135 deg from the Sun, and not the value at one date. Pass
+    ``mag_v=22.0`` for the exposure-time calibration convention, which is
+    the value at the (90 deg, 0 deg) helio-ecliptic reference geometry. The
+    color is applied in F_nu (see
     :func:`ab_color_correction`), so the result follows the same color as
     the position-dependent path in :func:`surface_brightness_ab_mag`.
 
