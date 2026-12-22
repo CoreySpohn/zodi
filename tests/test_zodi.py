@@ -378,6 +378,29 @@ def test_backend_parity():
     )
 
 
+@pytest.mark.parametrize(
+    ("center_nm", "percent"), [(400.0, 9.9), (500.0, 3.9), (900.0, -2.8), (1000.0, 2.9)]
+)
+def test_band_center_error_at_the_table_knots(center_nm, percent):
+    """Fails if the documented band-center errors of the linear color go stale.
+
+    The interpolant is a power law ``lam**p`` between knots, so its integral
+    over each side of a knot is closed form. The slopes come from the Table 19
+    values typed here (W m-2 sr-1 um-1). Tolerance basis: the documented
+    values are rounded to 0.1 percent.
+    """
+    lam = np.array([300.0, 400.0, 500.0, 700.0, 900.0, 1000.0, 1200.0])
+    radiance = np.array([5.3e-7, 2.2e-6, 2.6e-6, 2.0e-6, 1.3e-6, 1.2e-6, 8.1e-7])
+    slope = np.diff(np.log(radiance)) / np.diff(np.log(lam))
+    k = int(np.argmin(np.abs(lam - center_nm)))
+    low, high = slope[k - 1] + 1.0, slope[k] + 1.0
+    mean = ((1.0 - 0.9**low) / low + (1.1**high - 1.0) / high) / 0.2
+    np.testing.assert_allclose(100.0 * (1.0 / mean - 1.0), percent, atol=0.06)
+    grid = np.linspace(0.9 * center_nm, 1.1 * center_nm, 2001)
+    sampled = zodi.color_correction(grid, reference_wavelength_nm=center_nm)
+    np.testing.assert_allclose(np.mean(sampled), mean, rtol=1e-3)
+
+
 @pytest.mark.parametrize("wavelength_nm", [400.0, 500.0, 910.0, 1200.0])
 def test_ayo_default_color_matches_leinert_path_color(wavelength_nm):
     """The AYO default and the position-dependent path share one color.

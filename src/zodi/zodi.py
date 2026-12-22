@@ -8,9 +8,9 @@ dependence expressed as a color ratio,
     I(dlon, beta, lam) = I_17(dlon, beta) * I_19(lam) / I_19(500 nm).
 
 Because Table 19 is tabulated at the (90 deg, 0 deg) reference geometry
-where Table 17 reads 259e-8 W m-2 sr-1 um-1 while Table 19 itself reads
-2.6e-6 at 0.5 um, the two tables disagree by about 0.4 percent at their
-shared anchor point. Codes differ in which table they treat as absolute:
+where Table 17 reads 259e-8 W m-2 sr-1 um-1 and Table 19 itself reads
+2.6e-6 at 0.5 um, the two tables print one value to three and to two
+figures, 0.4 percent apart. Codes differ in which table they treat as absolute:
 the form above anchors on Table 17 (``anchor="table17"``, the EXOSIMS
 convention); anchoring on Table 19 with a normalized position factor
 (``anchor="table19"``) reproduces implementations that build the absolute

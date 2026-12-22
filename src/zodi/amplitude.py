@@ -85,9 +85,10 @@ class Viewing:
 
     These are metadata and do not change any computation. The default
     ``Viewing(0, 0)`` reads face-on, but :func:`zodi.exozodi.latitudinal_factor`
-    is normalized to 1 at its model angle of 0 deg, which is an edge-on
+    refers by default to its model angle of 0 deg, which is an edge-on
     system, so the numerical factor and this default label do not agree.
-    Declare the calibration inclination of the dust level explicitly.
+    Declare the calibration inclination of the dust level explicitly, and pass
+    ``reference="face_on"`` to that function for a level defined face-on.
     """
 
     inclination_deg: float

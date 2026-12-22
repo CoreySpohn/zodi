@@ -58,9 +58,10 @@ difference onto [-180, 180] deg) and clamp to the tabulated domain.
 
 ### 2.3 Conventions with more than one implementation in the wild
 
-**Anchoring.** Table 19 at 0.5 um reads $2.6\times10^{-6}$ while the
-Table 17 reference cell reads $259\times10^{-8}$; the tables disagree
-by 0.39 percent at their shared anchor point. `anchor="table17"` (the
+**Anchoring.** Table 19 at 0.5 um reads $2.6\times10^{-6}$ and the
+Table 17 reference cell reads $259\times10^{-8}$. These are the same
+value printed to two and to three figures, 0.39 percent apart at
+the shared anchor point. `anchor="table17"` (the
 default, matching EXOSIMS) treats Table 17 as absolute and applies
 Table 19 as a ratio; `anchor="table19"` treats Table 19 as absolute
 and applies Table 17 as a normalized position factor (matching
@@ -79,7 +80,7 @@ discrete. pyEDITH uses a *cubic spline* in the same space (550 nm over
 500 nm: 0.9728 quadratic, 0.9723 cubic, 0.9284 linear). The
 `interpolation` argument of `zodi.color_correction`,
 `zodi.specific_intensity`, `zodi.zodi_flux_ratio` and the other
-wavelength-dependent functions selects the reading: `"linear"` (the
+functions of `zodi.zodi` that read Table 19 selects the reading: `"linear"` (the
 default, unchanged), `"quadratic"` (the `scipy.interpolate.interp1d`
 quadratic spline with its default end conditions, as EXOSIMS builds it)
 or `"cubic"` (the same call with `kind="cubic"`, as pyEDITH builds it).
@@ -98,11 +99,12 @@ percent off at most optical wavelengths, within the 10 to 20 percent
 accuracy Leinert quotes for the maps.
 
 **Band centre against band average.** All three codes (this library,
-EXOSIMS, pyEDITH) evaluate the color at the band centre only. At the
-500 and 1000 nm knots, where the interpolant has a kink, the band-centre
-value overstates the 20 percent band average of the same interpolant by
-3.7 percent (500 nm) and 3.3 percent (1000 nm); elsewhere the
-difference is under 1 percent.
+EXOSIMS, pyEDITH) evaluate the color at the band centre only. The
+difference from the average of the same interpolant over a flat 20 percent
+band, in power units, is largest at the knots, where the linear reading has
+a kink. The band-centre value is 9.9 percent high at 400 nm, 3.9 percent
+high at 500 nm, 2.8 percent low at 900 nm, and 2.9 percent high at 1000 nm.
+From 560 nm to 2.3 um it stays within 3 percent.
 
 **Position interpolation.** This library is bilinear on the
 (longitude, latitude) grid. EXOSIMS triangulates the grid points
@@ -192,8 +194,10 @@ The analytic form is the better reading for colors between about 1.0 and
 1.6 um: Table 19 has no tabulated point between 1.2 and 2.2 um, and the
 log-log reading between those two neighbors falls faster than the physical
 form just past 1.2 um. Toward 2.2 um, where Table 19 has a tabulated point
-again, the table reading is the closer one (see the evidence page for the
-sizes). Its
+again, the table reading is the closer one. The gain is in colors between
+two near-infrared bands. A brightness carried from 550 nm to 1.0 to 1.5 um
+gains less, because the analytic form is 4 to 5 percent faint there (see
+the evidence page for the sizes). Its
 limits: Leinert states Eq. 22 for 220 nm to 2.5 um, and the code clamps
 the factor outside that range; the paper itself notes the factor is least
 certain in the ultraviolet and beyond 1 um, where it is partly an
@@ -267,11 +271,13 @@ both are implemented:
 color,
 
 $$
-f_\lambda = 10^{-0.4 (m_\lambda - m_V)},
+f_\lambda^\mathrm{mag} = 10^{-0.4 (m_\lambda - m_V)},
 $$
 
 i.e. the exozodi spectrum *is* the stellar spectrum, renormalized.
 `zodi.exozodi_flux_ratio_band` implements the full pyEDITH expression.
+This ratio is relative to the zero point of each band. It is not the
+$f_\lambda$ of `zodi.jez0`, which is the ratio of photon fluxes below.
 
 From a host spectrum and a bandpass the same assumption is a ratio of
 response-weighted band means, `zodi.band_color_factor`, returned in the
@@ -281,7 +287,7 @@ $$
 f_\lambda^\mathrm{ph}
   = \frac{\langle F_*^\mathrm{ph} \rangle_\lambda}
          {\langle F_*^\mathrm{ph} \rangle_V}
-  = 10^{-0.4 (m_\lambda - m_V)}\,\frac{F_{0,\lambda}}{F_{0,V}},
+  = f_\lambda^\mathrm{mag}\,\frac{F_{0,\lambda}}{F_{0,V}},
 \qquad
 \langle X \rangle_b = \frac{\int X\,T_b\,d\lambda}{\int T_b\,d\lambda},
 $$
@@ -343,14 +349,18 @@ must resolve the spectrum and both responses.
 
 Three properties of the model follow from its form.
 
-- Below about 2 um the thermal term is negligible (below 1e-6 of the
-  scattered term at 1.6 um and 1e-5 at 2 um for a solar twin), so the two
-  flavors give the same factor and neither constant matters.
 - The scattered term scales with the star spectrum and the thermal term
-  does not, so beyond a few microns the factor depends on the
-  normalization of the star spectrum relative to the one the constants
-  were fitted with. EXOSIMS passes the template normalized to the star's
-  apparent V magnitude.
+  does not, so the star spectrum needs the normalization of the spectrum
+  that the constants were fitted with. The constants above were fitted to
+  a blackbody radiance. The same star given as its flux at Earth for
+  $V = 5$ makes the thermal term dominate, and the factor is 21 times too
+  large at 1.0 um and $10^9$ times at 1.6 um. EXOSIMS has its own pair of
+  constants and passes the template normalized to the star's apparent V
+  magnitude.
+- With that normalization the thermal term is negligible below about 2 um
+  (below 1e-6 of the scattered term at 1.6 um and 1e-5 at 2 um for a
+  solar twin), so the two flavors give the same factor there and neither
+  constant matters.
 - The stellar-color flavor has no scattering cutoff; the scattered term of
   this flavor ends at 10 um.
 
@@ -389,8 +399,10 @@ Both flavors of section 3.2 take the dust to be grey. The zodiacal light
 of the Solar System is redder than the Sun, so grey is an assumption
 about the dust and not a property of the chain. `zodi.dust_color` states
 the assumption as a factor $\rho(\lambda)$, normalized to 1 at 0.5 um,
-that multiplies the star spectrum inside both band means of
-`zodi.band_color_factor`:
+that multiplies the spectrum inside both band means of
+`zodi.band_color_factor`. The reddening describes scattered light, and the
+code applies it to a thermal term too when the spectrum has one, so use it
+in bands where scattering dominates (below about 2 um):
 
 $$
 f_\lambda^\mathrm{ph}
@@ -417,7 +429,10 @@ $$
 \end{cases}
 $$
 
-  Wavelengths outside 0.22 to 2.5 um raise an error.
+  This is `zodi.reddening_factor` at 90 deg with wavelength in um. The end
+  values are held outside 0.22 to 2.5 um, and `zodi.band_color_factor`
+  raises an error when a band has response there. The wavelength grid
+  itself may extend further.
 
 Whether the dust of another star has the color of the local zodiacal
 cloud is a convention and not a measurement. The table gives the size of
@@ -495,8 +510,8 @@ For exozodi the model angle comes from the orbital inclination via
 $I$ into $[0^\circ, 90^\circ]$), matching `EXOSIMS.calc_fbeta`
 (verified on a 0-180 deg grid).
 
-The factor is 1 at the viewing geometry where one zodi has its reference
-surface brightness, and the `reference` keyword names that geometry:
+The `reference` keyword names the viewing geometry where one zodi has its
+reference surface brightness:
 
 - `"plane"` (the default, and the normalization of `EXOSIMS.calc_fbeta`):
   the published normalization of each model, in the plane of the disk
