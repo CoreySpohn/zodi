@@ -11,7 +11,8 @@ of Table 17 with 1e6 (a scheduler penalty) where zodi clamps to the
 nearest tabulated value, so the comparison grid stays outside the
 exclusion zone.
 
-Requires EXOSIMS (pip install EXOSIMS). Run:
+Requires EXOSIMS 3.6.6 or later (earlier releases divided calc_JEZ0 by the
+luminosity and double counted it in scale_JEZ). Run:
 
     python validate_against_exosims.py
 """
@@ -69,12 +70,28 @@ def main():
     flambda = np.array([0.8, 1.0, 1.3])
     bandwidth = 110.0
     f0v = 1.0e10
-    ours = zexo.jez0(f0v, mv, lum, flambda, bandwidth)
     zl.F0V = f0v * u.ph / u.s / u.m**2 / u.nm
     theirs = zl.calc_JEZ0(mv, lum, flambda, bandwidth * u.nm).to_value(
         u.ph / u.s / u.m**2 / u.arcsec**2
     )
-    report.append(("calc_JEZ0 magnitude chain", ours, theirs))
+    # EXOSIMS >= 3.6.6: calc_JEZ0 is the 1 AU value, independent of L, so
+    # zodi.jez0 at unit luminosity equals it.
+    ours = zexo.jez0(f0v, mv, np.ones_like(lum), flambda, bandwidth)
+    report.append(("calc_JEZ0 magnitude chain (L = 1)", ours, theirs))
+
+    # End-to-end chain: SimulatedUniverse.scale_JEZ is JEZ0 * nEZ * fbeta / d**2
+    # applied to the 1 AU value; zodi.jez0 carries 1 / L and scale_jez
+    # multiplies L back.
+    nezod = np.array([1.0, 3.0, 0.5])
+    dist_au = np.array([0.7, 1.0, 2.2])
+    fbeta = zexo.latitudinal_factor(np.array([10.0, 40.0, 75.0]), model="stark2014")
+    theirs_epoch = theirs * nezod * fbeta / dist_au**2
+    ours_epoch = zexo.scale_jez(
+        zexo.jez0(f0v, mv, lum, flambda, bandwidth), nezod, dist_au, fbeta, lum
+    )
+    report.append(
+        ("jez0 + scale_jez vs calc_JEZ0 + scale_JEZ", ours_epoch, theirs_epoch)
+    )
 
     print("quantity                                            max rel diff")
     for name, a, b in report:

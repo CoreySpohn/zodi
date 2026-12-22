@@ -81,7 +81,14 @@ class Passband:
 
 @dataclass(frozen=True)
 class Viewing:
-    """Calibration inclination and position angle in degrees; face-on is 0."""
+    """Calibration inclination and position angle in degrees; face-on is 0.
+
+    These are metadata and do not change any computation. The default
+    ``Viewing(0, 0)`` reads face-on, but :func:`zodi.exozodi.latitudinal_factor`
+    is normalized to 1 at its model angle of 0 deg, which is an edge-on
+    system, so the numerical factor and this default label do not agree.
+    Declare the calibration inclination of the dust level explicitly.
+    """
 
     inclination_deg: float
     position_angle_deg: float
@@ -274,7 +281,8 @@ class LocalZodiMultiple(AbstractDustAmplitude):
 
     ``helioecliptic_longitude_deg`` is the helio-ecliptic longitude difference,
     target longitude minus solar longitude (``dlon_deg`` in the local-zodi
-    functions), not an absolute solar longitude. ``ecliptic_latitude_deg``
+    functions), not an absolute solar longitude; any value or turn count
+    is wrapped onto the equivalent angle in [0, 180] deg. ``ecliptic_latitude_deg``
     is ``beta_deg``. Both follow the existing absolute-value symmetry and
     table-edge clamping conventions. Reference star/radius, passband, and
     viewing are metadata; the local model itself is wavelength-resolved.

@@ -23,7 +23,7 @@ bolometric luminosity only sets where the EEID lies. (For a radial
 profile ``tau ~ r**-gamma`` the exponent becomes ``2 + gamma``; this
 module adopts the flat profile.) Rescaling from 1 AU while also keeping
 the ``1/L`` of Eq. C4, as in the EXOSIMS Fundamental Concepts
-documentation, counts the luminosity twice.
+documentation, counts the luminosity twice; EXOSIMS v3.6.6 fixed it.
 
 The band correction ``f_lambda`` rests on one physical assumption: the
 dust is a GREY SCATTERER, so the scattered component of the exozodi
@@ -31,7 +31,11 @@ spectrum is proportional to the spectrum of the illuminating star. Two
 flavors of the same assumption are in production use:
 
 - pyEDITH scales by the star's apparent color directly,
-  ``f_lambda = 10**(-0.4 (m_band - m_V))`` (scattered light only).
+  ``10**(-0.4 (m_band - m_V))`` (scattered light only). This is a ratio
+  in units of the observing band's zero-point flux; multiplied by the
+  band zero point in the count rate it becomes the physical photon color.
+  To use it here as ``f_lambda`` (a ratio of physical photon fluxes)
+  multiply by ``F0_band / F0_V`` of the same photometric system.
 - EXOSIMS adds the dust's thermal emission: the exozodi spectrum is
   modeled as ``F_star(lam) * f_star + B_lam(261.5 K) * f_thermal`` with
   the scattered term truncated beyond 10 um, the two constants calibrated
@@ -186,9 +190,10 @@ def exozodi_flux_ratio_band(
     stellar spectrum exactly (no thermal term). There is no explicit
     luminosity or radius scaling, matching
     ``pyEDITH.astrophysical_scene.calc_exozodi_flux``: the V-band factor
-    equals :func:`exozodi_flux_ratio_v` at ``r = 1`` AU. The Stark et al.
-    (2014) Eq. C4 value at the EEID is this divided by the bolometric
-    luminosity in solar units.
+    equals :func:`exozodi_flux_ratio_v` at ``r = 1`` AU. pyEDITH applies
+    the ``r**-2`` falloff afterwards, in ``calculate_CRbez``. The Stark
+    et al. (2014) Eq. C4 value at the EEID is this divided by the
+    bolometric luminosity in solar units.
 
     Args:
         nzodi: Exozodi level in zodis.
@@ -251,7 +256,7 @@ def latitudinal_factor(theta_deg, model="leinert", interp_lon_deg=135.0):
       minimum), normalized to its in-plane value. EXOSIMS interpolates
       this profile with a cubic spline; this implementation is piecewise
       linear, which agrees at every tabulated latitude and differs by
-      under one percent between nodes.
+      up to 2.3 percent between nodes.
     - ``"lindler2006"``: the TPF planner polynomial (Savransky et al.
       2010, eq. 16), renormalized to 1 at theta = 0:
       ``(2.44 - 0.0403 theta + 0.000269 theta**2) / 2.44``.
@@ -327,9 +332,12 @@ def grey_scatter_intensity(
 
     Args:
         wavelength_um: Wavelength grid in um.
-        star_flux: Stellar spectral flux density sampled on
-            ``wavelength_um``, in any per-wavelength units; ``f_star``
-            absorbs the normalization.
+        star_flux: Stellar spectral flux density per unit wavelength,
+            in energy units (for example W m-2 um-1), sampled on
+            ``wavelength_um``. ``f_star`` absorbs a constant normalization
+            only: the two terms are summed as energy densities, so a
+            photon density (which differs by a factor of wavelength)
+            needs constants fitted in photon units.
         f_star: Scattering constant converting stellar flux to surface
             brightness (from :func:`fit_grey_scatter_constants`).
         f_thermal: Thermal constant converting ``B_lambda`` to surface
@@ -367,8 +375,10 @@ def fit_grey_scatter_constants(
     the closed-form solution of the 2x2 normal equations; no iterative
     optimizer is involved. Calibrating with a solar spectrum against the
     Leinert Table 19 local zodi spectrum reproduces the EXOSIMS
-    calibration procedure; the resulting constants are then valid for any
-    star spectrum supplied in the same units and normalization.
+    calibration procedure. The fit is least squares in energy units, so
+    the constants are valid for any star spectrum supplied as an energy
+    density per unit wavelength with the same normalization; a photon
+    weighted fit of the same data gives a different ``f_star``.
     The cutoff uses the same decision precision as :func:`grey_scatter_intensity`.
 
     Args:
@@ -417,17 +427,22 @@ def jez0(
     * bandwidth / L`` in ph s-1 m-2 arcsec-2 when ``F0V`` is in
     ph s-1 m-2 nm-1 and the bandwidth in nm. This is Stark et al. (2014)
     Eq. C4 in the observing band, i.e. the value at the EEID
-    (``sqrt(L)`` AU), not at 1 AU. It matches EXOSIMS ``calc_JEZ0``
-    numerically. Scale to an epoch with :func:`scale_jez`.
+    (``sqrt(L)`` AU), not at 1 AU. EXOSIMS ``calc_JEZ0`` (v3.6.6 and
+    later) is the 1 AU value, without the ``1/L``: this function with
+    ``l_star_lsun=1`` equals it, and with the star's luminosity equals it
+    divided by ``L``. Scale to an epoch with :func:`scale_jez`.
 
     Args:
         f0v_ph_s_m2: V-band zero-magnitude flux density in
             ph s-1 m-2 nm-1 (the caller's photometric system).
         mv_star: Absolute V magnitude of the star.
         l_star_lsun: Bolometric luminosity in solar units.
-        flambda: Band color scale factor (1 for V), computed by averaging
-            :func:`grey_scatter_intensity` over the observing and V bands,
-            or a stellar-color ratio for the scattered-only flavor.
+        flambda: Band color scale factor (1 for V): a ratio of physical
+            photon fluxes, observing band over V. Average the model in
+            photon units (an energy-weighted mean is off by roughly the
+            wavelength ratio), or use a stellar-color ratio for the
+            scattered-only flavor. A color built from magnitudes needs the
+            zero-point ratio ``F0_band / F0_V`` included.
         bandwidth_nm: Bandpass equivalent width in nm.
         mag_1zodi: V surface brightness of one zodi in mag arcsec-2.
         mv_sun: Absolute V magnitude of the Sun.
@@ -465,9 +480,10 @@ def scale_jez(jez0_value, nzodi, r_au, fbeta, l_star_lsun):
     the result depends on the star only through its V-band luminosity and
     color.
 
-    EXOSIMS ``SimulatedUniverse.scale_JEZ`` applies ``n_EZ / r**2`` to the
-    same ``JEZ0`` without the factor ``L``, which counts the luminosity
-    twice; its values equal this function's divided by ``L``.
+    EXOSIMS ``SimulatedUniverse.scale_JEZ`` (v3.6.6 and later) applies
+    ``n_EZ * f(theta) / r**2`` to its 1 AU ``JEZ0``. Because :func:`jez0`
+    carries a ``1/L`` that this function multiplies back, the two chains
+    agree to round-off.
 
     Args:
         jez0_value: Reference intensity at the EEID from :func:`jez0`.

@@ -53,8 +53,8 @@ I(\Delta\lambda_\odot, \beta, \lambda)
 $$
 
 implemented by `zodi.specific_intensity`. Both angle arguments are
-symmetric (absolute values are taken) and clamp to the tabulated
-domain.
+symmetric (absolute values are taken, after wrapping the longitude
+difference onto [-180, 180] deg) and clamp to the tabulated domain.
 
 ### 2.3 Conventions with more than one implementation in the wild
 
@@ -75,14 +75,45 @@ and differ between knots; measured against the EXOSIMS prototype over
 percent through 1.15-2.05 um, +10.5 percent at 2.5 um (past the last
 optical knot at 2.2 um, where the spline's curvature is largest).
 Neither choice is more faithful to the published data, which are
-discrete; consumers who consider the quadratic spline canonical
-should say so and a matching option will be added.
+discrete. pyEDITH uses a *cubic spline* in the same space (550 nm over
+500 nm: 0.9728 quadratic, 0.9723 cubic, 0.9284 linear). The
+`interpolation` argument of `zodi.color_correction`,
+`zodi.specific_intensity`, `zodi.zodi_flux_ratio` and the other
+wavelength-dependent functions selects the reading: `"linear"` (the
+default, unchanged), `"quadratic"` (the `scipy.interpolate.interp1d`
+quadratic spline with its default end conditions, as EXOSIMS builds it)
+or `"cubic"` (the same call with `kind="cubic"`, as pyEDITH builds it).
+The spline coefficients are precomputed and shipped as static data, so
+SciPy is not a runtime dependency, and the readings run unchanged under
+NumPy and under `jax.jit` and `jax.grad`. The option reproduces the
+spectral reading only: position interpolation, the inclination factor and
+the zero-point system stay with each host. Outside 0.2 to 140 um every
+reading clamps to the edge value, whereas the host codes raise.
+
+Table 19 is a sparse sampling of Leinert's Eq. 14 (the Table 16 map
+times the solar spectrum times a reddening factor), so interpolating
+between its 16 knots loses the solar spectrum between them. Measured
+against Eq. 14 in 20 percent bands the interpolated color is 5 to 10
+percent off at most optical wavelengths, within the 10 to 20 percent
+accuracy Leinert quotes for the maps.
+
+**Band centre against band average.** All three codes (this library,
+EXOSIMS, pyEDITH) evaluate the color at the band centre only. At the
+500 and 1000 nm knots, where the interpolant has a kink, the band-centre
+value overstates the 20 percent band average of the same interpolant by
+3.7 percent (500 nm) and 3.3 percent (1000 nm); elsewhere the
+difference is under 1 percent.
 
 **Position interpolation.** This library is bilinear on the
 (longitude, latitude) grid. EXOSIMS triangulates the grid points
 (`scipy.interpolate.LinearNDInterpolator`); both are exact at every
-tabulated point and differ by up to 1.35 percent between points
-(measured over a 64-point off-node grid outside the exclusion zone).
+tabulated point and differ between points: 4.8 percent at the centre
+of the cell around (52.5, 37.5) deg, outside a 45 deg keep-out. An
+earlier figure of 1.35 percent came from a 64-point sample and is
+withdrawn. Position is the one thing the `interpolation` option does
+not reproduce; pyEDITH also uses its own latitude interpolation (a
+cubic in sin of the latitude), so a host adapter keeps the host's
+position lookup.
 
 **Near-Sun exclusion cells.** This library fills them with the
 nearest tabulated value along the same longitude row, so queries clamp
@@ -165,8 +196,11 @@ flat profile.
 
 `zodi.exozodi_flux_ratio_v` is the general-radius chain without
 $f_\lambda f(\theta)$ and without $F_0$. `zodi.jez0` is the EEID value
-in the observing band and matches EXOSIMS `calc_JEZ0` (verified exact
-against the prototype). `zodi.scale_jez` carries it to radius $r$:
+in the observing band, so it carries the $1/L_*$. EXOSIMS `calc_JEZ0`
+(v3.6.6 and later) is the 1 AU value and omits that factor, so
+`zodi.jez0` with `l_star_lsun=1` equals it, and with the star's
+luminosity equals it divided by $L_*$. `zodi.scale_jez` carries the EEID
+value to radius $r$:
 
 $$
 J_\mathrm{EZ}(r, n_\mathrm{EZ}, \theta)
@@ -174,6 +208,11 @@ J_\mathrm{EZ}(r, n_\mathrm{EZ}, \theta)
     \left(\frac{\mathrm{EEID}}{r}\right)^2
   = J_\mathrm{EZ,0}\; \frac{n_\mathrm{EZ}\, f(\theta)\, L_*}{r^2}.
 $$
+
+Because `scale_jez` multiplies by $L_*$, the chain `jez0` followed by
+`scale_jez` equals the EXOSIMS chain `calc_JEZ0` followed by
+`SimulatedUniverse.scale_JEZ` ($n_\mathrm{EZ}\, f(\theta) / r^2$ times
+the 1 AU value) to round-off.
 
 ### 3.2 The grey-scatterer band correction
 
@@ -272,18 +311,19 @@ implements the corrected form and says so.
    Fundamental Concepts documentation starts from Eq. C4, rescales the
    solar term by $(1\ \mathrm{AU}/r)^2$, and keeps C4's $1/L_*$, giving
    $1/(L_* r^2)$. That rescales from 1 AU a value that lives at the
-   EEID, so the luminosity is counted twice: at $r = \sqrt{L_*}$ the
-   documented form gives $1/L_*^2$ instead of C4's $1/L_*$. In code,
-   `calc_JEZ0` (which divides by $L$) is correct as the EEID value, and
-   `SimulatedUniverse.scale_JEZ` omits the factor $L_*$; EXOSIMS values
-   from `scale_JEZ` equal `zodi.scale_jez` divided by $L_*$. The
-   pyEDITH expression carries no $1/L_*$ and no $r$, which equals the
-   correct surface brightness at $r = 1$ AU; applied at the EEID it
-   lacks C4's $1/L_*$. Whether pyEDITH intends the EEID is for its
-   maintainers to confirm.
+   EEID, so the luminosity is counted twice. EXOSIMS v3.6.6 fixed this:
+   `calc_JEZ0` is now the 1 AU value (no $1/L_*$) and
+   `SimulatedUniverse.scale_JEZ` applies $n_\mathrm{EZ}\, f(\theta) / r^2$
+   to it. The chain agrees with `zodi.jez0` followed by `zodi.scale_jez`
+   to round-off, and `zodi.jez0` with unit luminosity equals the EXOSIMS
+   `calc_JEZ0`. pyEDITH `calc_exozodi_flux` returns the value at 1 AU
+   and `calculate_CRbez` scales it by $r^{-2}$ with the projected
+   separation, the same radial form as `zodi.scale_jez`. All three codes
+   now use the same luminosity-free radial chain.
 2. **Table 19 interpolation order** (section 2.3): quadratic spline
    (EXOSIMS) versus log-log linear (this library, skyscapes) is a 4.6
-   percent difference at 550 nm.
+   percent difference at 550 nm; `interpolation="quadratic"` and
+   `"cubic"` reproduce the two spline readings.
 3. **Near-Sun fill policy** (section 2.3): clamp versus $10^6$
    penalty.
 4. **Anchoring** (section 2.3): Table 17 versus Table 19 absolute
