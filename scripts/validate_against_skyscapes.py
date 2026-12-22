@@ -18,6 +18,7 @@ def main():
 
     jax.config.update("jax_enable_x64", True)
     import jax.numpy as jnp
+    from hwoutils.epoch import Epoch
     from orbix.observatory import ecliptic_pointing
     from orbix.system import SkyFrame
     from skyscapes import LeinertZodi
@@ -25,11 +26,11 @@ def main():
     ras = np.array([0.0, 30.0, 75.0, 120.0, 180.0, 240.0, 300.0, 350.0])
     decs = np.array([-80.0, -45.0, -10.0, 0.0, 20.0, 50.0, 85.0])
     lams = np.array([300.0, 500.0, 550.0, 700.0, 1000.0, 1250.0, 2200.0])
-    time_d = 100.0
+    epoch, time_d = Epoch(2461000.5), 100.0
     model = LeinertZodi()
     worst_radiance = worst_mag = 0.0
     for i, j in np.ndindex(len(ras), len(decs)):
-        placed = SkyFrame(10.0, ra_deg=ras[i], dec_deg=decs[j])
+        placed = SkyFrame(10.0, epoch, ra_deg=ras[i], dec_deg=decs[j])
         lat, lon = ecliptic_pointing(ras[i], decs[j], placed.epoch, time_d)
         lon, lat = np.asarray(lon), np.asarray(lat)
         power = zodi.specific_intensity(lon, lat, lams, anchor="table19")

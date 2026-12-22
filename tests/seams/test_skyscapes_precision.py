@@ -3,6 +3,7 @@
 import numpy as np
 import pytest
 import skyscapes
+from hwoutils.epoch import Epoch
 from hwoutils.leaves import canonical
 from hwoutils.testing import assert_precision_closed, precision_pair, ulps
 from optixstuff.spectral import Band, Quadrature
@@ -22,7 +23,7 @@ def test_skyscapes_local_zodi_forward_precision(model_name, read):
     Allow 80 more roundings for the conversions and sightline geometry.
     """
     model = getattr(skyscapes, model_name)()
-    frame = SkyFrame(10.0, ra_deg=100.0, dec_deg=-20.0)
+    frame = SkyFrame(10.0, Epoch(2461000.5), ra_deg=100.0, dec_deg=-20.0)
     if read == "point":
         samples = np.array([500.0, 550.0, 600.0, 700.0])
 
