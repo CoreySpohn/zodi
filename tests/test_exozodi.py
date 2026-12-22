@@ -6,7 +6,7 @@ import ineedvalidation as vv
 import numpy as np
 import pytest
 
-from zodi import exozodi
+from zodi import exozodi, reddening_factor
 
 
 class TestFluxRatioV:
@@ -557,6 +557,54 @@ class TestBandColor:
             rtol=1e-4,
         )
 
+    def test_star_spectrum_needs_the_normalization_of_the_fit(self):
+        """Fails if the documented cost of a wrong normalization goes stale.
+
+        Only the scattered term scales with the star, so dividing the star
+        by ten multiplies the excess over the stellar color by ten. Constants
+        fitted to a 5772 K radiance with that star at its V = 5 flux at Earth
+        (3.6e-10 W m-2 um-1 at 0.55 um) give 21 times the stellar color in a
+        20 percent band at 1.0 um. The matched spectrum gives 1.
+        """
+        from zodi import tables
+
+        table_lam = tables.TABLE19_WAVELENGTH_UM
+        constants = exozodi.fit_grey_scatter_constants(
+            table_lam,
+            exozodi.blackbody_spectral_radiance(table_lam, 5772.0),
+            tables.TABLE19_RADIANCE_W_M2_SR_UM,
+        )
+        lam = np.linspace(0.4, 1.9, 1501)
+        star = exozodi.blackbody_spectral_radiance(lam, 5772.0)
+        at_earth = 3.6e-10 / float(exozodi.blackbody_spectral_radiance(0.55, 5772.0))
+        band, v = _top_hat(lam, 0.9, 1.1), _top_hat(lam, 0.5, 0.6)
+        stellar = exozodi.band_color_factor(lam, star, band, v)
+
+        def excess(scale):
+            dust = exozodi.grey_scatter_intensity(lam, scale * star, *constants)
+            return exozodi.band_color_factor(lam, dust, band, v) / stellar - 1.0
+
+        np.testing.assert_allclose(excess(1.0), 0.0, atol=1e-12)
+        np.testing.assert_allclose(excess(at_earth), 20.0, rtol=0.05)
+        np.testing.assert_allclose(
+            excess(0.1 * at_earth), 10.0 * excess(at_earth), rtol=1e-6
+        )
+
+    def test_band_off_the_grid_raises(self, xp):
+        """Fails if a band with no response on the grid returns NaN.
+
+        A response sampled outside its own support is zero everywhere, and
+        its band mean would be zero over zero.
+        """
+        lam = np.linspace(0.4, 1.0, 61)
+        values = xp.asarray(lam)
+        inside, outside = _top_hat(lam, 0.5, 0.6), _top_hat(lam, 1.4, 1.8)
+        for response in (outside, np.stack([inside, outside])):
+            with pytest.raises(ValueError, match="zero everywhere"):
+                exozodi.band_average(lam, values, response)
+        with pytest.raises(ValueError, match="zero everywhere"):
+            exozodi.band_color_factor(lam, values, outside, inside)
+
 
 class TestDustColor:
     LAM = np.linspace(0.3, 2.5, 2201)
@@ -637,19 +685,88 @@ class TestDustColor:
             )
             np.testing.assert_allclose(from_samples, red, rtol=1e-4, atol=0)
 
-    def test_local_zodi_rejects_wavelengths_outside_its_range(self):
-        """Fails if the reddening law is extrapolated or a bad name passes."""
-        for lam in (0.2, 2.6, np.array([0.5, 3.0])):
-            with pytest.raises(ValueError, match="is defined from"):
-                exozodi.dust_color(lam, "local_zodi")
-        lam = np.linspace(0.4, 3.0, 27)
-        with pytest.raises(ValueError, match="is defined from"):
-            exozodi.band_color_factor(
-                lam, lam**-2, lam > 1.0, lam < 0.6, dust_color="local_zodi"
-            )
+    def test_local_zodi_is_the_leinert_reddening_at_90_deg(self, xp):
+        """Fails if the named curve and ``reddening_factor`` drift apart.
+
+        Both are Leinert et al. (1998) Eq. 22, one in um and one in nm. The
+        samples cover both slopes, the ends of the stated range, and a
+        wavelength beyond each end, where both hold the end value. The bound
+        is the rounding of the unit conversion and the logarithm.
+        """
+        lam_um = np.array([0.1, 0.22, 0.4, 0.5, 0.9, 1.6, 2.5, 4.0])
+        got = np.asarray(exozodi.dust_color(xp.asarray(lam_um), "local_zodi"))
+        expected = reddening_factor(1000.0 * lam_um, 90.0)
+        np.testing.assert_allclose(
+            got, expected, rtol=8 * np.finfo(got.dtype).eps, atol=0
+        )
+        assert got[0] == got[1]
+        assert got[-1] == got[-2]
+
+    def test_unknown_curve_name_raises(self):
+        """Fails if a misspelled curve name passes."""
         with pytest.raises(ValueError, match="kind must be"):
             exozodi.dust_color(0.5, "blue")
-        assert exozodi.dust_color(np.array([0.22, 2.5]), "local_zodi").shape == (2,)
+
+    def test_local_zodi_band_must_lie_inside_the_stated_range(self, xp):
+        """Fails if a band outside 0.22 to 2.5 um is given a held edge color.
+
+        Eq. 22 is stated for that range only. The band that crosses an end
+        is rejected in either role and inside a stack.
+        """
+        lam = np.linspace(0.1, 4.0, 391)
+        star = xp.asarray(lam**-2)
+        v = _top_hat(lam, 0.5, 0.6)
+        inside, long, short = (
+            _top_hat(lam, 1.4, 1.8),
+            _top_hat(lam, 2.3, 2.7),
+            _top_hat(lam, 0.15, 0.3),
+        )
+        for band, reference in (
+            (long, v),
+            (short, v),
+            (v, long),
+            (np.stack([inside, long]), v),
+        ):
+            with pytest.raises(ValueError, match=r"0\.22 to 2\.5 um"):
+                exozodi.band_color_factor(
+                    lam, star, band, reference, dust_color="local_zodi"
+                )
+
+    def test_a_float32_band_may_start_at_the_edge_of_the_range(self):
+        """Fails if rounding 0.22 or 2.5 um to float32 puts a band outside.
+
+        float32(0.22) is below 0.22, so a float64 comparison would reject a
+        band that starts at the stated limit.
+        """
+        lam = np.linspace(0.22, 2.5, 229, dtype=np.float32)
+        star = np.ones_like(lam)
+        factor = exozodi.band_color_factor(
+            lam, star, star, _top_hat(lam, 0.5, 0.6), dust_color="local_zodi"
+        )
+        assert np.isfinite(factor)
+
+    def test_grid_may_extend_past_the_range_of_the_curve(self, xp):
+        """Fails if samples with no response change or block the factor.
+
+        The long grid holds the short grid as its first samples. Both bands
+        vanish on the added samples, so every term added to a sum is zero.
+        The sums differ only by their order of addition.
+        """
+        long = np.linspace(0.3, 4.0, 3701)
+        short = long[:2101]
+        factors = []
+        for lam in (short, long):
+            star = xp.asarray(exozodi.blackbody_spectral_radiance(lam, 5772.0))
+            got = exozodi.band_color_factor(
+                lam,
+                star,
+                xp.asarray(_top_hat(lam, 1.44, 1.76)),
+                xp.asarray(_top_hat(lam, 0.5, 0.6)),
+                dust_color="local_zodi",
+            )
+            factors.append(np.asarray(got))
+        eps = np.finfo(factors[0].dtype).eps
+        np.testing.assert_allclose(factors[1], factors[0], rtol=64 * eps, atol=0)
 
 
 def test_backend_parity():

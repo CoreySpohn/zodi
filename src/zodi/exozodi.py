@@ -79,6 +79,7 @@ from hwoutils import constants as const
 from zodi import tables
 from zodi._interp import interp1d_clamped
 from zodi._xp import _working_inputs, _working_namespace, array_namespace
+from zodi.zodi import _REDDENING_MAX_NM, _REDDENING_MIN_NM, reddening_factor
 
 __all__ = [
     "MAG_1ZODI_V_ARCSEC2",
@@ -115,9 +116,7 @@ _SQRT_PLANCK_PREFACTOR = math.sqrt(2 * const.h * const.c**2 / const.um2m**4)
 # take nm), since the Leinert Table 19 spectrum ends at 140 um.
 MAX_WAVELENGTH_UM = 200.0
 
-# Wavelength range in um of the Leinert et al. (1998) Eq. 22 reddening of
-# the zodiacal light relative to the solar spectrum.
-_LOCAL_ZODI_COLOR_RANGE_UM = (0.22, 2.5)
+_NM_PER_UM = 1000.0
 
 
 def _check_wavelength_um(wavelength_um):
@@ -312,10 +311,10 @@ def latitudinal_factor(
         interp_lon_deg: Table 17 longitude of the ``"leinert"`` profile;
             static configuration, snapped to the nearest tabulated
             longitude.
-        reference: Viewing geometry at which the exozodi level is defined,
-            that is, where the factor is 1 and one zodi has its reference
+        reference: Viewing geometry at which one zodi has its reference
             surface brightness. ``"plane"`` (the default) is each model's
-            published normalization in the plane of the disk.
+            published normalization, 1 in the plane of the disk and 1.02
+            for ``"stark2014"``. The other two set the factor to 1:
             ``"face_on"`` divides by the factor at theta = 90 deg.
             ``"isotropic"`` divides by the mean of the factor over randomly
             oriented disks (uniform ``cos(inclination)``).
@@ -385,10 +384,13 @@ def grey_scatter_intensity(
         wavelength_um: Wavelength grid in um.
         star_flux: Stellar spectral flux density per unit wavelength,
             in energy units (for example W m-2 um-1), sampled on
-            ``wavelength_um``. ``f_star`` absorbs a constant normalization
-            only: the two terms are summed as energy densities, so a
-            photon density (which differs by a factor of wavelength)
-            needs constants fitted in photon units.
+            ``wavelength_um``. It must have the normalization of the
+            spectrum that the constants were fitted with, because only the
+            scattered term scales with it. A star at its flux at Earth with
+            constants fitted to a radiance makes the thermal term dominate
+            even in the optical. The two terms are summed as energy
+            densities, so a photon density (which differs by a factor of
+            wavelength) needs constants fitted in photon units.
         f_star: Scattering constant converting stellar flux to surface
             brightness (from :func:`fit_grey_scatter_constants`).
         f_thermal: Thermal constant converting ``B_lambda`` to surface
@@ -508,8 +510,17 @@ def band_average(wavelength_um, values, response):
         Band mean of ``values``, without the wavelength axis. A stack of
         responses adds a trailing band axis: spectra of shape ``(..., n)``
         and responses of shape ``(m, n)`` give ``(..., m)``.
+
+    Raises:
+        ValueError: If a host response is zero everywhere on the grid, as
+            for a band that lies off it. JAX responses are not checked and
+            give NaN.
     """
     _check_wavelength_um(wavelength_um)
+    if array_namespace(response) is array_namespace() and not np.all(
+        np.any(np.asarray(response) != 0, axis=-1)
+    ):
+        raise ValueError("a band response is zero everywhere on the wavelength grid")
     xp, dtype = _working_namespace(wavelength_um, values, response)
     weight = xp.asarray(response, dtype=dtype) * _trapezoid_weights(
         xp, dtype, wavelength_um
@@ -530,10 +541,10 @@ def dust_color(wavelength_um, kind="grey"):
       the exozodi has the color of its star.
     - ``"local_zodi"``: the reddening of the zodiacal light relative to the
       Sun at elongations of 90 deg and beyond (Leinert et al. 1998,
-      Eq. 22): ``1 + 0.9 log10(lam / 0.5 um)`` below 0.5 um and
-      ``1 + 0.6 log10(lam / 0.5 um)`` above, defined from 0.22 to 2.5 um.
-      Applying it to another star assumes that its dust has the color of
-      the solar zodiacal cloud, which is a convention and not a
+      Eq. 22), which is :func:`zodi.reddening_factor` with wavelength in
+      um. Eq. 22 is stated for 0.22 to 2.5 um, and the end values are held
+      outside. Applying it to another star assumes that its dust has the
+      color of the solar zodiacal cloud, which is a convention and not a
       measurement.
 
     Args:
@@ -544,25 +555,36 @@ def dust_color(wavelength_um, kind="grey"):
         Dust color factor with the shape of ``wavelength_um``.
 
     Raises:
-        ValueError: If ``kind`` is unknown, or if a host wavelength lies
-            outside the range of ``"local_zodi"``. Traced wavelengths are
-            not checked.
+        ValueError: If ``kind`` is unknown, or if a host wavelength looks
+            like nm.
     """
+    _check_wavelength_um(wavelength_um)
     xp = array_namespace(wavelength_um)
     lam = xp.asarray(wavelength_um) * 1.0
     if kind == "grey":
         return xp.ones_like(lam)
     if kind == "local_zodi":
-        if xp is array_namespace():
-            low, high = _LOCAL_ZODI_COLOR_RANGE_UM
-            host = np.asarray(wavelength_um, dtype=np.float64)
-            if np.nanmin(host) < low or np.nanmax(host) > high:
-                raise ValueError(
-                    f"the 'local_zodi' dust color is defined from {low} to {high} um"
-                )
-        slope = xp.where(lam < 0.5, 0.9, 0.6)
-        return 1.0 + slope * xp.log10(lam / 0.5)
+        return reddening_factor(lam * _NM_PER_UM)
     raise ValueError("kind must be 'grey' or 'local_zodi'")
+
+
+def _check_local_zodi_bands(wavelength_um, *responses):
+    """Reject a host band with response outside the range of Leinert Eq. 22."""
+    if array_namespace(wavelength_um) is not array_namespace():
+        return
+    # the limits are rounded to the grid's precision, so a grid may start on one
+    lam = np.asarray(wavelength_um) * 1.0
+    low = lam.dtype.type(_REDDENING_MIN_NM / _NM_PER_UM)
+    high = lam.dtype.type(_REDDENING_MAX_NM / _NM_PER_UM)
+    outside = (lam < low) | (lam > high)
+    for response in responses:
+        if array_namespace(response) is not array_namespace():
+            continue
+        if np.any((np.asarray(response) != 0) & outside):
+            raise ValueError(
+                "the 'local_zodi' dust color is stated for 0.22 to 2.5 um, and a "
+                "band has response outside that range"
+            )
 
 
 def _dust_color_samples(xp, dtype, wavelength_um, color):
@@ -635,14 +657,22 @@ def band_color_factor(
             spectrum that is already in photon units.
         dust_color: Color of the dust relative to ``intensity``: ``"grey"``
             (the default, no change), ``"local_zodi"``, or samples of the
-            color factor on the grid.
+            color factor on the grid. It multiplies all of ``intensity``,
+            a thermal term included.
 
     Returns:
         Dimensionless band color factor, 1 when the two responses are the
         same. A stack of responses adds a trailing band axis, as in
         :func:`band_average`.
+
+    Raises:
+        ValueError: If a host response is zero everywhere on the grid, or,
+            with ``"local_zodi"``, nonzero outside 0.22 to 2.5 um. The grid
+            itself may extend further. JAX responses are not checked.
     """
     _check_wavelength_um(wavelength_um)
+    if isinstance(dust_color, str) and dust_color == "local_zodi":
+        _check_local_zodi_bands(wavelength_um, response, reference_response)
     xp, dtype = _working_namespace(
         wavelength_um, intensity, response, reference_response, dust_color
     )
